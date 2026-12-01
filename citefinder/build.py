@@ -158,8 +158,9 @@ def _text(raw: str | None, source: str, path: str) -> BuiltField | None:
     return BuiltField(value, Label.NORMALIZED, source, path, raw=raw)
 
 
-# An inline tag as deposits write them: `<i>`, `</sub>`, `<scp>`, `<mml:mi>`.
-_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9:-]*(?:\s[^<>]*)?/?>")
+# What an inline tag looks like, as deposits write them: `<i>`, `</sub>`,
+# `<scp>`, `<mml:mi>`. The groups are a closing tag's slash and the tag's name.
+_TAG_RE = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9:-]*)(?:\s[^<>]*)?/?>")
 
 
 def _strip_markup(built: BuiltField) -> BuiltField:
@@ -168,19 +169,40 @@ def _strip_markup(built: BuiltField) -> BuiltField:
     Removing a tag is cleaning, not a guess: the words are the record's. The
     reason names the tags, since a species name or a subscript they marked may
     be worth restoring by hand (`\\textit{...}`).
+
+    A span counts as a tag when the title closes it (`<i>...</i>`) or it closes
+    itself (`<br/>`). Any other span between `<` and `>` can be the title's own
+    words, as in `p<n ... n>p`, so it is left in place and the field is
+    inferred.
     """
     value = built.value or ""
-    tags = list(dict.fromkeys(_TAG_RE.findall(value)))
-    if not tags:
+    spans = list(_TAG_RE.finditer(value))
+    if not spans:
         return built
-    opening = [tag for tag in tags if not tag.startswith("</")]
+    closed = {span[2].lower() for span in spans if span[1]}
+
+    def is_tag(span: re.Match[str]) -> bool:
+        return span[2].lower() in closed or span[0].endswith("/>")
+
+    tags = list(dict.fromkeys(span[0] for span in spans if is_tag(span)))
+    left = list(dict.fromkeys(span[0] for span in spans if not is_tag(span)))
+    reasons: list[str] = []
+    if tags:
+        opening = [tag for tag in tags if not tag.startswith("</")]
+        reasons.append(f"markup removed from the title: {', '.join(opening or tags)}")
+        value = _clean(_TAG_RE.sub(lambda s: "" if is_tag(s) else s[0], value))
+    if left:
+        spans_left = ", ".join(left)
+        reasons.append(
+            f"{spans_left} left in the title: never closed, so it may not be markup"
+        )
     return BuiltField(
-        _clean(_TAG_RE.sub("", value)),
-        Label.NORMALIZED,
+        value,
+        Label.INFERRED if left else Label.NORMALIZED,
         built.source,
         built.path,
-        raw=built.raw if built.raw is not None else value,
-        reason=f"markup removed from the title: {', '.join(opening or tags)}",
+        raw=built.raw if built.raw is not None else built.value,
+        reason="; ".join(reasons),
     )
 
 

@@ -165,6 +165,42 @@ def test_a_comparison_in_a_title_is_not_taken_for_markup() -> None:
     assert (title.value, title.label) == ("When p < 0.05 and n > 30", Label.NORMALIZED)
 
 
+def test_a_span_the_title_never_closes_is_left_in_and_flagged() -> None:
+    record = crossref_record()
+    record["title"] = ["When p<n: estimation for n>p"]
+    del record["subtitle"]
+    title = built(record).fields["title"]
+    assert title.value == "When p<n: estimation for n>p"
+    # Whether the span is markup is the guess, so the field is listed for a check.
+    assert title.label == Label.INFERRED
+    assert title.reason == (
+        "<n: estimation for n> left in the title: never closed, so it may not be markup"
+    )
+
+
+def test_a_closed_tag_is_removed_beside_a_span_that_is_not_one() -> None:
+    record = crossref_record()
+    record["title"] = ["<i>Examplea</i> counts when a<b and c>d"]
+    del record["subtitle"]
+    title = built(record).fields["title"]
+    assert title.value == "Examplea counts when a<b and c>d"
+    assert title.label == Label.INFERRED
+    assert title.raw == record["title"][0]
+    assert title.reason == (
+        "markup removed from the title: <i>; "
+        "<b and c> left in the title: never closed, so it may not be markup"
+    )
+
+
+def test_a_tag_that_closes_itself_is_removed() -> None:
+    record = crossref_record()
+    record["title"] = ["A Study<br/> of Things"]
+    del record["subtitle"]
+    title = built(record).fields["title"]
+    assert (title.value, title.label) == ("A Study of Things", Label.NORMALIZED)
+    assert title.reason == "markup removed from the title: <br/>"
+
+
 def test_markup_and_capitals_give_both_reasons() -> None:
     record = openalex_record()
     record["title"] = "A STUDY OF <i>THINGS</i>"

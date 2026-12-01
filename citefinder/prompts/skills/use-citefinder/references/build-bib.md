@@ -61,7 +61,9 @@ What gets inferred, and what to look at:
   the online year. See `{cli} doc use-citefinder/year-mismatches` for which
   to cite.
 - **`title`** when it was in capitals (case restored by rule, so an acronym
-  may now read `Dna`).
+  may now read `Dna`), and when it carries a span between `<` and `>` that it
+  never closes (`p<n ... n>p`): the span is left in, since it may be the
+  title's own words and not a tag.
 - **`journal`** for an arXiv or Zenodo DOI Crossref does not index: the
   repository's name stands in.
 - **`number`** when the issue label read as a date and was dropped.
