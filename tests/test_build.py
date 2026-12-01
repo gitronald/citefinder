@@ -1,6 +1,8 @@
 """Tests for citefinder.build: the field mapping from Crossref and OpenAlex
 records to a bib entry, and the provenance label on every built field."""
 
+from typing import cast
+
 from citefinder.bib import parse_entries
 from citefinder.build import (
     BuiltEntry,
@@ -10,8 +12,9 @@ from citefinder.build import (
     build_entry,
     entry_key,
     render_bib,
+    split_name,
 )
-from citefinder.models import CrossrefWork
+from citefinder.models import CrossrefWork, OpenAlexWork
 
 DOI = "10.5555/example.1"
 
@@ -36,8 +39,39 @@ def crossref_record() -> CrossrefWork:
     }
 
 
-def built(record: CrossrefWork, doi: str = DOI) -> BuiltEntry:
-    entry = build_entry(doi, record)
+def openalex_record() -> OpenAlexWork:
+    """The same work as OpenAlex returns it."""
+    return {
+        "doi": f"https://doi.org/{DOI}",
+        "type": "review",
+        "title": "A Study of Things: What We Found",
+        "authorships": [
+            {
+                "author": {"display_name": "Jane Q. Doe"},
+                "raw_author_name": "Jane Q. Doe",
+            },
+            {
+                "author": {"display_name": "Ana Ruiz‐Moreno"},
+                "raw_author_name": "Ana Ruiz Moreno",
+            },
+        ],
+        "primary_location": {"source": {"display_name": "Journal of Examples & Cases"}},
+        "biblio": {
+            "volume": "12",
+            "issue": "3",
+            "first_page": "101",
+            "last_page": "120",
+        },
+        "publication_year": 2020,
+    }
+
+
+def built(
+    record: CrossrefWork | None,
+    doi: str = DOI,
+    openalex: OpenAlexWork | None = None,
+) -> BuiltEntry:
+    entry = build_entry(doi, record, openalex)
     assign_keys([entry])
     return entry
 
@@ -368,6 +402,228 @@ def test_the_doi_looked_up_is_kept_over_another_versions() -> None:
     assert doi.label == Label.INFERRED
     assert doi.source == "doi"
     assert doi.raw == "10.5555/example.1"
+
+
+# --- OpenAlex as the fallback -----------------------------------------------
+
+
+def test_both_records_build_the_crossref_entry() -> None:
+    both = built(crossref_record(), openalex=openalex_record())
+    assert render_bib([both]) == render_bib([built(crossref_record())])
+
+
+def test_an_inferred_crossref_field_keeps_what_openalex_gave() -> None:
+    fields = built(crossref_record(), openalex=openalex_record()).fields
+    assert fields["year"].other == 2020
+    # A copied field needs no second opinion.
+    assert fields["author"].other is None
+
+
+def test_openalex_alone_builds_the_entry_with_its_guesses_flagged() -> None:
+    entry = built(None, openalex=openalex_record())
+    assert render_bib([entry]) == (
+        "@article{doe2020study,\n"
+        "  author = {Doe, Jane Q. and Moreno, Ana Ruiz},\n"
+        "  title = {{A Study of Things: What We Found}},\n"
+        "  year = {2020},\n"
+        "  journal = {Journal of Examples & Cases},\n"
+        "  volume = {12},\n"
+        "  number = {3},\n"
+        "  pages = {101--120},\n"
+        "  doi = {10.5555/example.1}\n"
+        "}\n"
+    )
+    seen = {name: (f.label, f.path) for name, f in entry.fields.items()}
+    assert seen == {
+        "key": (Label.NORMALIZED, None),
+        "entry_type": (Label.INFERRED, "type"),
+        "author": (Label.INFERRED, "authorships"),
+        "title": (Label.COPIED, "title"),
+        "year": (Label.COPIED, "publication_year"),
+        "journal": (Label.COPIED, "primary_location.source.display_name"),
+        "volume": (Label.COPIED, "biblio.volume"),
+        "number": (Label.COPIED, "biblio.issue"),
+        "pages": (Label.NORMALIZED, "biblio.first_page + biblio.last_page"),
+        "doi": (Label.NORMALIZED, "doi"),
+    }
+    assert {f.source for name, f in entry.fields.items() if name != "key"} == {
+        "openalex"
+    }
+
+
+def test_a_compound_family_name_from_openalex_is_flagged_as_inferred() -> None:
+    author = built(None, openalex=openalex_record()).fields["author"]
+    assert author.label == Label.INFERRED
+    # The rule takes the last word; the family name is `Ruiz Moreno`.
+    assert author.value == "Doe, Jane Q. and Moreno, Ana Ruiz"
+    assert author.reason == (
+        "family and given names split from OpenAlex name strings; "
+        "check Jane Q. Doe, Ana Ruiz Moreno"
+    )
+    assert author.raw == [
+        {"raw_author_name": "Jane Q. Doe", "display_name": "Jane Q. Doe"},
+        {"raw_author_name": "Ana Ruiz Moreno", "display_name": "Ana Ruiz‐Moreno"},
+    ]
+
+
+def test_a_two_word_name_is_inferred_but_not_singled_out() -> None:
+    record = openalex_record()
+    record["authorships"] = [{"raw_author_name": "Jane Doe"}]
+    author = built(None, openalex=record).fields["author"]
+    assert (author.value, author.label) == ("Doe, Jane", Label.INFERRED)
+    assert "check" not in author.reason
+
+
+def test_a_long_author_list_names_five_to_check_and_counts_the_rest() -> None:
+    record = openalex_record()
+    record["authorships"] = [{"raw_author_name": f"Jane Q{n} Doe"} for n in range(8)]
+    reason = built(None, openalex=record).fields["author"].reason
+    assert reason.endswith("Jane Q4 Doe and 3 more")
+
+
+def test_a_profile_name_stands_in_for_a_missing_byline_with_ascii_hyphens() -> None:
+    record = openalex_record()
+    record["authorships"] = [
+        {"author": {"display_name": "Ana Ruiz‐Moreno"}},
+        {"author": {}},
+    ]
+    assert built(None, openalex=record).value("author") == "Ruiz-Moreno, Ana"
+
+
+def test_split_name_follows_bibtex_rules() -> None:
+    assert split_name("Arnout van de Rijt") == "van de Rijt, Arnout"
+    assert split_name("Doe, Jane") == "Doe, Jane"
+    assert split_name("Doe, Jr., Jane") == "Doe, Jr., Jane"
+    assert split_name("Aristotle") == "Aristotle"
+    # Too many commas to split: kept whole, in braces.
+    assert split_name("A, B, C, D") == "{A, B, C, D}"
+
+
+def test_authors_come_from_openalex_when_crossref_has_none() -> None:
+    record = crossref_record()
+    del record["author"]
+    author = built(record, openalex=openalex_record()).fields["author"]
+    assert (author.source, author.label) == ("openalex", Label.INFERRED)
+
+
+def test_pages_come_from_openalex_when_crossref_has_none() -> None:
+    record = crossref_record()
+    del record["page"]
+    pages = built(record, openalex=openalex_record()).fields["pages"]
+    assert (pages.value, pages.source) == ("101--120", "openalex")
+
+
+def test_a_first_page_alone_is_the_pages() -> None:
+    for last in (None, "101", ""):
+        record = openalex_record()
+        record["biblio"] = {"first_page": "101", "last_page": last}
+        pages = built(None, openalex=record).fields["pages"]
+        assert (pages.value, pages.label) == ("101", Label.COPIED)
+    record = openalex_record()
+    record["biblio"] = {"first_page": None, "last_page": "120"}
+    assert "pages" not in built(None, openalex=record).fields
+
+
+def test_journal_is_taken_from_the_doi_prefix_when_crossref_has_no_record() -> None:
+    doi = "10.48550/arXiv.2401.00001"
+    record = openalex_record()
+    record["doi"] = f"https://doi.org/{doi}"
+    record["type"] = "preprint"
+    record["primary_location"] = {
+        "source": {"display_name": "arXiv (Example University)"}
+    }
+    entry = built(None, doi=doi, openalex=record)
+    journal = entry.fields["journal"]
+    assert entry.etype == "article"
+    assert (journal.value, journal.label) == ("arXiv", Label.INFERRED)
+    assert (journal.source, journal.path, journal.raw) == ("doi", "prefix", "10.48550")
+    assert journal.other == "arXiv (Example University)"
+
+
+def test_a_deposit_that_is_not_an_article_gets_no_journal_from_its_prefix() -> None:
+    doi = "10.5281/zenodo.1234567"
+    record = openalex_record()
+    record["doi"] = f"https://doi.org/{doi}"
+    record["type"] = "report"
+    entry = built(None, doi=doi, openalex=record)
+    assert entry.etype == "techreport"
+    assert "journal" not in entry.fields
+
+
+def test_a_crossref_title_in_capitals_takes_its_case_from_openalex() -> None:
+    record = crossref_record()
+    record["title"] = ["A STUDY OF DNA"]
+    del record["subtitle"]
+    openalex = openalex_record()
+    openalex["title"] = "A Study of DNA"
+    title = built(record, openalex=openalex).fields["title"]
+    assert title.value == "A Study of DNA"
+    assert title.label == Label.INFERRED
+    assert title.reason == "title in capitals, case taken from OpenAlex"
+    assert title.other == "A Study of DNA"
+    # A different OpenAlex title is no guide to the case.
+    openalex["title"] = "Another Study"
+    assert built(record, openalex=openalex).value("title") == "A Study of Dna"
+
+
+def test_an_openalex_title_in_capitals_is_restored_too() -> None:
+    record = openalex_record()
+    record["title"] = "A STUDY OF THINGS"
+    title = built(None, openalex=record).fields["title"]
+    assert (title.value, title.label) == ("A Study of Things", Label.INFERRED)
+
+
+def test_display_name_stands_in_for_a_missing_openalex_title() -> None:
+    record = openalex_record()
+    del record["title"]
+    record["display_name"] = "A Study"
+    title = built(None, openalex=record).fields["title"]
+    assert (title.value, title.path) == ("A Study", "display_name")
+    del record["display_name"]
+    assert "title" not in built(None, openalex=record).fields
+
+
+def test_the_crossref_type_places_the_openalex_container() -> None:
+    record = crossref_record()
+    record["type"] = "book-chapter"
+    del record["container-title"]
+    openalex = openalex_record()
+    openalex["primary_location"] = {"source": {"display_name": "A Handbook"}}
+    entry = built(record, openalex=openalex)
+    assert entry.value("booktitle") == "A Handbook"
+    assert "journal" not in entry.fields
+
+
+def test_openalex_types_map_to_bibtex_types_as_guesses() -> None:
+    for raw, mapped in (
+        ("book-chapter", "incollection"),
+        ("conference-paper", "inproceedings"),
+        ("dataset", "misc"),
+    ):
+        # `dataset` is outside the model's `Literal`, as a new OpenAlex type is.
+        record = cast(OpenAlexWork, {**openalex_record(), "type": raw})
+        etype = built(None, openalex=record).fields["entry_type"]
+        assert (etype.value, etype.label, etype.raw) == (mapped, Label.INFERRED, raw)
+    assert "no BibTeX type" in etype.reason
+
+
+def test_an_openalex_record_without_optional_fields_builds_what_it_can() -> None:
+    record: OpenAlexWork = {"title": "A Study", "publication_year": True}
+    entry = built(None, openalex=record)
+    assert set(entry.fields) == {"key", "entry_type", "title", "doi"}
+    # The record carries no DOI, so the one looked up is kept and flagged.
+    assert entry.fields["doi"].label == Label.INFERRED
+
+
+def test_an_openalex_issue_that_is_the_works_year_is_dropped() -> None:
+    record = openalex_record()
+    record["biblio"] = {"issue": "2020"}
+    assert built(None, openalex=record).fields["number"].value is None
+
+
+def test_an_entry_with_no_record_still_carries_its_doi() -> None:
+    doi = built(None).fields["doi"]
+    assert (doi.value, doi.label, doi.source) == (DOI, Label.COPIED, "doi")
 
 
 # --- keys -------------------------------------------------------------------

@@ -14,9 +14,13 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from bibtexparser.middlewares.names import parse_single_name_into_parts
+
+from citefinder.adapters import openalex_doi
 from citefinder.bib import braces_balanced, first_author_surname
 from citefinder.fragments import name_tokens
-from citefinder.models import CrossrefAuthor, CrossrefWork
+from citefinder.models import CrossrefAuthor, CrossrefWork, OpenAlexWork
+from citefinder.openalex import datacite_registrar
 
 
 class Label(StrEnum):
@@ -27,7 +31,7 @@ class Label(StrEnum):
     NORMALIZED = "normalized"
     """Changed without loss: entities, dashes, a joined subtitle, a DOI prefix."""
     INFERRED = "inferred"
-    """From a rule that can be wrong: a choice between years, a restored case."""
+    """From a rule that can be wrong: a name split, a choice between years."""
     OVERRIDE = "override"
     """From the corrections file."""
 
@@ -156,18 +160,26 @@ def _restore_case(title: str) -> str:
     return " ".join(out)
 
 
-def _restore_title(built: BuiltField) -> BuiltField:
-    """`built`, or its case-restored form when the title is set in capitals."""
+def _restore_title(built: BuiltField, cased: str | None = None) -> BuiltField:
+    """`built`, or its case-restored form when the title is set in capitals.
+
+    `cased` is the other source's title: when it is the same words in mixed
+    case, its case is used in place of the rule's.
+    """
     value = built.value or ""
     if not _is_all_caps(value):
         return built
+    if cased and cased.casefold() == value.casefold() and not _is_all_caps(cased):
+        restored, reason = cased, "title in capitals, case taken from OpenAlex"
+    else:
+        restored, reason = _restore_case(value), "title in capitals, case restored"
     return BuiltField(
-        _restore_case(value),
+        restored,
         Label.INFERRED,
         built.source,
         built.path,
         raw=built.raw if built.raw is not None else value,
-        reason="title in capitals, case restored by rule",
+        reason=reason,
     )
 
 
@@ -223,6 +235,26 @@ def _pages(raw: str | None, source: str, path: str) -> BuiltField | None:
     return BuiltField(value, Label.NORMALIZED, source, path, raw=raw)
 
 
+def _doi_field(doi: str, raw: str | None, source: str, path: str) -> BuiltField:
+    """The DOI looked up, in the record's spelling when the two are the same.
+
+    A record can carry another DOI (a previous version's, an alias); the one
+    looked up is kept, and flagged.
+    """
+    record = openalex_doi(raw)
+    if record.casefold() == doi.casefold():
+        if record == raw:
+            return BuiltField(record, Label.COPIED, source, path)
+        return BuiltField(record, Label.NORMALIZED, source, path, raw=raw)
+    return BuiltField(
+        doi,
+        Label.INFERRED,
+        "doi",
+        raw=raw,
+        reason=f"the DOI looked up, kept over the {source} record's ({record or None})",
+    )
+
+
 # Which field a container name goes in, by entry type; other types carry none.
 _CONTAINER_FIELD = {
     "article": "journal",
@@ -263,7 +295,7 @@ def _crossref_type(work: CrossrefWork) -> BuiltField:
     )
 
 
-def _crossref_title(work: CrossrefWork) -> BuiltField | None:
+def _crossref_title(work: CrossrefWork, cased: str | None = None) -> BuiltField | None:
     """`title` joined with `subtitle` as `title: subtitle`."""
     titles = work.get("title") or []
     raw = titles[0] if titles else ""
@@ -286,7 +318,7 @@ def _crossref_title(work: CrossrefWork) -> BuiltField | None:
         built = BuiltField(main, Label.COPIED, "crossref", "title[0]")
     else:
         built = BuiltField(main, Label.NORMALIZED, "crossref", "title[0]", raw=raw)
-    return _restore_title(built)
+    return _restore_title(built, cased)
 
 
 _NAME_KEYS = ("family", "given", "suffix", "name")
@@ -376,39 +408,23 @@ def _crossref_year(work: CrossrefWork) -> BuiltField | None:
     )
 
 
-def _crossref_doi(doi: str, work: CrossrefWork) -> BuiltField:
-    """The DOI looked up, in the record's spelling when the two are the same.
-
-    A record can carry another DOI (a previous version's, an alias); the one
-    looked up is kept, and flagged.
-    """
-    record = work.get("DOI") or ""
-    if record.casefold() == doi.casefold():
-        return BuiltField(record, Label.COPIED, "crossref", "DOI")
-    return BuiltField(
-        doi,
-        Label.INFERRED,
-        "doi",
-        raw=record or None,
-        reason=f"the DOI looked up, kept over the record's {record or 'missing'} DOI",
-    )
-
-
-def _crossref_fields(doi: str, work: CrossrefWork) -> dict[str, BuiltField]:
+def _crossref_fields(
+    doi: str, work: CrossrefWork, cased_title: str | None = None
+) -> dict[str, BuiltField]:
     """Every field a Crossref record gives, keyed by provenance field name."""
     etype = _crossref_type(work)
     containers = [c for c in work.get("container-title") or [] if c]
     candidates: dict[str, BuiltField | None] = {
         "entry_type": etype,
         "author": _crossref_authors(work),
-        "title": _crossref_title(work),
+        "title": _crossref_title(work, cased_title),
         "year": _crossref_year(work),
         "volume": _text(work.get("volume"), "crossref", "volume"),
         "number": _number(
             work.get("issue"), "crossref", "issue", set(_crossref_years(work).values())
         ),
         "pages": _pages(work.get("page"), "crossref", "page"),
-        "doi": _crossref_doi(doi, work),
+        "doi": _doi_field(doi, work.get("DOI"), "crossref", "DOI"),
     }
     container_field = _CONTAINER_FIELD.get(etype.value or "")
     if container_field and containers:
@@ -418,6 +434,201 @@ def _crossref_fields(doi: str, work: CrossrefWork) -> dict[str, BuiltField]:
     if etype.value in _PUBLISHER_TYPES:
         candidates["publisher"] = _text(work.get("publisher"), "crossref", "publisher")
     return {name: built for name, built in candidates.items() if built is not None}
+
+
+# --- OpenAlex ---------------------------------------------------------------
+
+# OpenAlex types and the BibTeX type each most often is. Every one is a guess:
+# `article` covers journal articles and conference papers alike.
+OPENALEX_TYPES = {
+    "article": "article",
+    "review": "article",
+    "preprint": "article",
+    "editorial": "article",
+    "letter": "article",
+    "conference-paper": "inproceedings",
+    "conference-abstract": "inproceedings",
+    "book": "book",
+    "book-chapter": "incollection",
+    "reference-entry": "incollection",
+    "dissertation": "phdthesis",
+    "report": "techreport",
+}
+
+
+def _openalex_type(work: OpenAlexWork) -> BuiltField:
+    raw = work.get("type")
+    mapped = OPENALEX_TYPES.get(raw or "")
+    if mapped is not None:
+        reason = f"BibTeX type guessed from OpenAlex type {raw!r}"
+    else:
+        reason = f"no BibTeX type for OpenAlex type {raw!r}"
+    return BuiltField(
+        mapped or "misc", Label.INFERRED, "openalex", "type", raw=raw, reason=reason
+    )
+
+
+def _openalex_title(work: OpenAlexWork) -> BuiltField | None:
+    built = _text(work.get("title"), "openalex", "title")
+    if built is None:
+        built = _text(work.get("display_name"), "openalex", "display_name")
+    return _restore_title(built) if built is not None else None
+
+
+# U+2010 and U+2011, which a profile name can carry where the byline has `-`.
+_UNICODE_HYPHENS = str.maketrans({"‐": "-", "‑": "-"})
+# How many names an author field's reason lists before it counts the rest.
+_MAX_NAMES_IN_REASON = 5
+
+
+def _openalex_names(work: OpenAlexWork) -> list[dict[str, str | None]]:
+    """Each author's byline and profile name, for those that carry either."""
+    names: list[dict[str, str | None]] = []
+    for authorship in work.get("authorships") or []:
+        if not isinstance(authorship, dict):
+            continue
+        byline = authorship.get("raw_author_name") or None
+        profile = (authorship.get("author") or {}).get("display_name") or None
+        if byline or profile:
+            names.append({"raw_author_name": byline, "display_name": profile})
+    return names
+
+
+def split_name(name: str) -> str:
+    """A name string in `Family, Given` form, split by BibTeX's own rules.
+
+    The last word is the family name, with any lower-case particles before it
+    (`van de Rijt, Arnout`); a string already inverted at a comma keeps its
+    split. A compound family name is cut in the wrong place (`Ana Ruiz Moreno`
+    gives `Moreno, Ana Ruiz`), which is why a split name is labeled inferred.
+    A name the rules cannot split is braced whole.
+    """
+    try:
+        parts = parse_single_name_into_parts(name)
+    except Exception:  # bibtexparser raises on a name with too many commas
+        return f"{{{name}}}"
+    family = " ".join(parts.von + parts.last)
+    return ", ".join(
+        p for p in (family, " ".join(parts.jr), " ".join(parts.first)) if p
+    )
+
+
+def _openalex_authors(work: OpenAlexWork) -> BuiltField | None:
+    """Each author's byline (else profile name), split into family and given."""
+    raw = _openalex_names(work)
+    names: list[str] = []
+    doubtful: list[str] = []
+    for author in raw:
+        name = author["raw_author_name"] or author["display_name"] or ""
+        name = _clean(name.translate(_UNICODE_HYPHENS))
+        if not name:
+            continue
+        names.append(split_name(name))
+        # Two words split one way; anything else is where the rule goes wrong.
+        if "," not in name and len(name.split()) != 2:
+            doubtful.append(name)
+    if not names:
+        return None
+    reason = "family and given names split from OpenAlex name strings"
+    if doubtful:
+        listed = ", ".join(doubtful[:_MAX_NAMES_IN_REASON])
+        more = len(doubtful) - _MAX_NAMES_IN_REASON
+        reason += f"; check {listed}" + (f" and {more} more" if more > 0 else "")
+    return BuiltField(
+        " and ".join(names),
+        Label.INFERRED,
+        "openalex",
+        "authorships",
+        raw=raw,
+        reason=reason,
+    )
+
+
+def _openalex_year(work: OpenAlexWork) -> BuiltField | None:
+    """`publication_year`: the year the work first appeared, online or in print."""
+    year = work.get("publication_year")
+    if not isinstance(year, int) or isinstance(year, bool):
+        return None
+    return BuiltField(str(year), Label.COPIED, "openalex", "publication_year")
+
+
+def _openalex_container(work: OpenAlexWork) -> str | None:
+    source = (work.get("primary_location") or {}).get("source") or {}
+    return source.get("display_name")
+
+
+def _openalex_pages(work: OpenAlexWork) -> BuiltField | None:
+    """`first_page--last_page`, or the first page alone."""
+    biblio = work.get("biblio") or {}
+    raw_first, raw_last = biblio.get("first_page"), biblio.get("last_page")
+    first = _text(raw_first, "openalex", "biblio.first_page")
+    if first is None:
+        return None
+    last = _clean(raw_last or "")
+    if not last or last == first.value:
+        return first
+    return BuiltField(
+        f"{first.value}--{last}",
+        Label.NORMALIZED,
+        "openalex",
+        "biblio.first_page + biblio.last_page",
+        raw=[raw_first, raw_last],
+    )
+
+
+def _openalex_fields(
+    doi: str, work: OpenAlexWork, etype: str | None = None
+) -> dict[str, BuiltField]:
+    """Every field an OpenAlex record gives, keyed by provenance field name.
+
+    `etype` is the entry type Crossref already settled, which decides where
+    the container name goes; without it the type is guessed from OpenAlex's.
+    """
+    own_type = _openalex_type(work)
+    biblio = work.get("biblio") or {}
+    year = work.get("publication_year")
+    candidates: dict[str, BuiltField | None] = {
+        "entry_type": own_type,
+        "author": _openalex_authors(work),
+        "title": _openalex_title(work),
+        "year": _openalex_year(work),
+        "volume": _text(biblio.get("volume"), "openalex", "biblio.volume"),
+        "number": _number(
+            biblio.get("issue"),
+            "openalex",
+            "biblio.issue",
+            {year} if isinstance(year, int) else set(),
+        ),
+        "pages": _openalex_pages(work),
+        "doi": _doi_field(doi, work.get("doi"), "openalex", "doi"),
+    }
+    container_field = _CONTAINER_FIELD.get(etype or own_type.value or "")
+    if container_field:
+        candidates[container_field] = _text(
+            _openalex_container(work),
+            "openalex",
+            "primary_location.source.display_name",
+        )
+    return {name: built for name, built in candidates.items() if built is not None}
+
+
+def _openalex_counterparts(work: OpenAlexWork) -> dict[str, Any]:
+    """What OpenAlex gave for each field, to set beside a Crossref guess."""
+    biblio = work.get("biblio") or {}
+    container = _openalex_container(work)
+    pages = [biblio.get("first_page"), biblio.get("last_page")]
+    return {
+        "entry_type": work.get("type"),
+        "author": _openalex_names(work) or None,
+        "title": work.get("title") or work.get("display_name"),
+        "year": work.get("publication_year"),
+        "journal": container,
+        "booktitle": container,
+        "volume": biblio.get("volume"),
+        "number": biblio.get("issue"),
+        "pages": pages if any(pages) else None,
+        "doi": work.get("doi"),
+    }
 
 
 # --- keys -------------------------------------------------------------------
@@ -499,16 +710,54 @@ def _suffix(n: int) -> str:
 # --- building and rendering -------------------------------------------------
 
 
-def build_entry(doi: str, crossref: CrossrefWork | None) -> BuiltEntry:
-    """Build the entry for `doi` from its Crossref record.
+def build_entry(
+    doi: str, crossref: CrossrefWork | None, openalex: OpenAlexWork | None = None
+) -> BuiltEntry:
+    """Build the entry for `doi` from its records, Crossref's fields first.
 
-    The key is left unset; `assign_keys` gives one, since a key has to be
-    unique across the whole bib.
+    OpenAlex fills a field Crossref lacks, and every field when Crossref has
+    no record. An inferred field from Crossref keeps what OpenAlex gave in
+    `other`. The key is left unset; `assign_keys` gives one, since a key has
+    to be unique across the whole bib.
     """
     entry = BuiltEntry(doi=doi)
+    fields = entry.fields
     if crossref is not None:
-        entry.fields.update(_crossref_fields(doi, crossref))
+        cased = _clean((openalex or {}).get("title") or "") or None
+        fields.update(_crossref_fields(doi, crossref, cased))
+    if openalex is not None:
+        fallback = _openalex_fields(doi, openalex, entry.value("entry_type"))
+        for name, built in fallback.items():
+            fields.setdefault(name, built)
+        if crossref is None:
+            _journal_from_prefix(entry)
+        others = _openalex_counterparts(openalex)
+        for name, built in fields.items():
+            if built.label == Label.INFERRED and built.source != "openalex":
+                built.other = others.get(name)
+    fields.setdefault("doi", BuiltField(doi, Label.COPIED, "doi"))
     return entry
+
+
+def _journal_from_prefix(entry: BuiltEntry) -> None:
+    """Name the repository as the journal of an article Crossref never indexes.
+
+    A DataCite prefix (arXiv, Zenodo) says where the work is deposited, and
+    OpenAlex's own name for that source is longer and varies.
+    """
+    registrar = datacite_registrar(entry.doi)
+    if registrar is None or _CONTAINER_FIELD.get(entry.etype) != "journal":
+        return
+    given = entry.fields.get("journal")
+    entry.fields["journal"] = BuiltField(
+        registrar,
+        Label.INFERRED,
+        "doi",
+        "prefix",
+        raw=entry.doi.partition("/")[0],
+        other=given.value if given is not None else None,
+        reason=f"{registrar} DOI: journal taken from the DOI prefix",
+    )
 
 
 def render_entry(entry: BuiltEntry) -> str:
