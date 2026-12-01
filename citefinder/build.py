@@ -10,14 +10,20 @@ from __future__ import annotations
 
 import html
 import re
+import tomllib
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 from typing import Any
 
-from bibtexparser.middlewares.names import parse_single_name_into_parts
+from bibtexparser.middlewares.names import (
+    parse_single_name_into_parts,
+    split_multiple_persons_names,
+)
 
 from citefinder.adapters import openalex_doi
-from citefinder.bib import braces_balanced, first_author_surname
+from citefinder.bib import braces_balanced, first_author_surname, normalize_doi
 from citefinder.fragments import name_tokens
 from citefinder.models import CrossrefAuthor, CrossrefWork, OpenAlexWork
 from citefinder.openalex import datacite_registrar
@@ -40,8 +46,9 @@ class Label(StrEnum):
 class BuiltField:
     """One built value and where it came from.
 
-    `value` is `None` for a field a rule dropped. `raw` is the record's own
-    value, kept when the built value differs from it, and `other` is what the
+    `value` is `None` for a field a rule or an override dropped. `raw` is the
+    record's own value, kept when the built value differs from it; on an
+    override it is the built value the override replaced. `other` is what the
     other source gave for an inferred field.
     """
 
@@ -678,9 +685,15 @@ def assign_keys(entries: list[BuiltEntry]) -> None:
 
     A key already set (an override) is kept as written. The first entry to
     take a rule-made key keeps it plain; later ones get `b`, `c`, and so on,
-    so a DOI added at the end of a list renames nothing above it.
+    so a DOI added at the end of a list renames nothing above it. Raises
+    `ValueError` when two entries arrive with the same key set.
     """
-    taken = {entry.key for entry in entries if entry.key}
+    taken: set[str] = set()
+    for entry in entries:
+        if entry.key in taken:
+            raise ValueError(f"key {entry.key!r} is set for more than one entry")
+        if entry.key:
+            taken.add(entry.key)
     for entry in entries:
         if entry.key:
             continue
@@ -705,6 +718,169 @@ def _suffix(n: int) -> str:
         n, digit = divmod(n, 26)
         letters = chr(ord("a") + digit) + letters
     return letters
+
+
+# --- overrides --------------------------------------------------------------
+
+_AUTHOR_AT_RE = re.compile(r"author\.([1-9][0-9]*)")
+_OVERRIDE_KEYS = frozenset({"field", "value", "reason", "was"})
+_ENTRY_TYPE_RE = re.compile(r"[A-Za-z]+")
+_KEY_RE = re.compile(r"[^\s,{}]+")
+
+
+@dataclass
+class Override:
+    """One checked correction to one field of one entry.
+
+    `field` is a provenance field, or `author.N` for the entry's N-th author
+    (from 1). An empty `value` drops the field, or the author. `was` is the
+    built value the correction was checked against; when the build no longer
+    gives it, the override still applies and is reported as stale.
+    """
+
+    doi: str
+    field: str
+    value: str
+    reason: str
+    was: str | None = None
+
+
+def _scalar(item: dict[str, Any], name: str, where: str) -> str | None:
+    """A string or integer entry of an override table, as a string."""
+    value = item.get(name)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise ValueError(f"{where}: `{name}` must be a string")
+    return str(value).strip()
+
+
+def _check_override(override: Override, where: str) -> None:
+    """Raise `ValueError` for a value its field cannot hold."""
+    name, value = override.field, override.value
+    if name == "entry_type" and not _ENTRY_TYPE_RE.fullmatch(value):
+        raise ValueError(f"{where}: {value!r} is not an entry type")
+    if name == "key" and not _KEY_RE.fullmatch(value):
+        raise ValueError(f"{where}: {value!r} is not a citation key")
+    if not braces_balanced(value):
+        raise ValueError(f"{where}: unbalanced braces in {value!r}")
+
+
+def parse_overrides(data: dict[str, Any]) -> list[Override]:
+    """The overrides in a parsed corrections file.
+
+    The file is TOML, an array of tables per DOI, each with a `field`, a
+    `value`, and a `reason`, and optionally the `was` it corrects:
+
+        [["10.5555/example.1"]]
+        field = "year"
+        value = "2020"
+        reason = "the print issue is dated before the period the article covers"
+
+    Raises `ValueError` for a missing or empty `reason`, an unknown field or
+    table key, a field corrected twice for one DOI, and `author` alongside
+    `author.N`. A correction's history is not in commits, so each `reason`
+    has to stand on its own.
+    """
+    overrides: list[Override] = []
+    for raw_doi, items in data.items():
+        doi = normalize_doi(raw_doi)
+        if not isinstance(items, list):
+            raise ValueError(f'{raw_doi}: write each override as [["{raw_doi}"]]')
+        seen: set[str] = set()
+        for item in items:
+            if not isinstance(item, dict):
+                raise ValueError(f'{raw_doi}: write each override as [["{raw_doi}"]]')
+            name = item.get("field")
+            where = f"{doi}: {name}"
+            if not isinstance(name, str) or not (
+                name in PROVENANCE_FIELDS or _AUTHOR_AT_RE.fullmatch(name)
+            ):
+                raise ValueError(f"{doi}: unknown field {name!r}")
+            unknown = sorted(set(item) - _OVERRIDE_KEYS)
+            if unknown:
+                raise ValueError(f"{where}: unknown key(s) {', '.join(unknown)}")
+            if name in seen:
+                raise ValueError(f"{where}: overridden twice")
+            seen.add(name)
+            value = _scalar(item, "value", where)
+            if value is None:
+                raise ValueError(f'{where}: no `value` (use "" to drop the field)')
+            reason = _scalar(item, "reason", where)
+            if not reason:
+                raise ValueError(f"{where}: no `reason`")
+            override = Override(doi, name, value, reason, _scalar(item, "was", where))
+            _check_override(override, where)
+            overrides.append(override)
+        if "author" in seen and any(_AUTHOR_AT_RE.fullmatch(name) for name in seen):
+            raise ValueError(f"{doi}: `author` and `author.N` override the same field")
+    return overrides
+
+
+def load_overrides(path: Path) -> list[Override]:
+    """`parse_overrides` on a TOML file.
+
+    Raises `OSError`, `tomllib.TOMLDecodeError`, or `ValueError`.
+    """
+    with open(path, "rb") as f:
+        return parse_overrides(tomllib.load(f))
+
+
+def _stale(override: Override, current: str) -> str | None:
+    """A warning when the build no longer gives the value `override` corrects."""
+    if override.was is None or override.was == current:
+        return None
+    return (
+        f"{override.doi}: the override of {override.field} was checked against "
+        f"{override.was!r}; the build now gives {current!r}"
+    )
+
+
+def apply_overrides(entry: BuiltEntry, overrides: Iterable[Override]) -> list[str]:
+    """Apply `overrides` to `entry`, labeling each field they touch `override`.
+
+    The caller passes the entry's own overrides. Returns a warning per stale
+    one. An `author.N` override marks the whole author field as checked, and
+    positions count the authors as built, before any is dropped. Raises
+    `ValueError` for an `author.N` past the end of the list.
+    """
+    warnings: list[str] = []
+    positions: list[tuple[int, Override]] = []
+    for override in overrides:
+        at = _AUTHOR_AT_RE.fullmatch(override.field)
+        if at:
+            positions.append((int(at[1]), override))
+            continue
+        current = entry.value(override.field) or ""
+        warnings.append(_stale(override, current) or "")
+        entry.fields[override.field] = BuiltField(
+            override.value or None,
+            Label.OVERRIDE,
+            "overrides",
+            raw=current or None,
+            reason=override.reason,
+        )
+    if positions:
+        current = entry.value("author") or ""
+        names = split_multiple_persons_names(current) if current else []
+        fixed = dict(enumerate(names, 1))
+        positions.sort(key=lambda pair: pair[0])
+        for n, override in positions:
+            if n not in fixed:
+                raise ValueError(
+                    f"{override.doi}: {override.field} names author {n}, "
+                    f"the entry has {len(names)}"
+                )
+            warnings.append(_stale(override, names[n - 1]) or "")
+            fixed[n] = override.value
+        entry.fields["author"] = BuiltField(
+            " and ".join(name for name in fixed.values() if name) or None,
+            Label.OVERRIDE,
+            "overrides",
+            raw=current,
+            reason="; ".join(f"author {n}: {o.reason}" for n, o in positions),
+        )
+    return [warning for warning in warnings if warning]
 
 
 # --- building and rendering -------------------------------------------------
