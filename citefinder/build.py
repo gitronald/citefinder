@@ -679,18 +679,18 @@ def _openalex_fields(
     """
     own_type = _openalex_type(work)
     biblio = work.get("biblio") or {}
-    year = work.get("publication_year")
+    year = _openalex_year(work)
     candidates: dict[str, BuiltField | None] = {
         "entry_type": own_type,
         "author": _openalex_authors(work),
         "title": _openalex_title(work),
-        "year": _openalex_year(work),
+        "year": year,
         "volume": _text(biblio.get("volume"), "openalex", "biblio.volume"),
         "number": _number(
             biblio.get("issue"),
             "openalex",
             "biblio.issue",
-            {year} if isinstance(year, int) else set(),
+            {int(year.value)} if year is not None and year.value else set(),
         ),
         "pages": _openalex_pages(work),
         "doi": _doi_field(doi, work.get("doi"), "openalex", "doi"),

@@ -674,6 +674,16 @@ def test_an_openalex_issue_that_is_the_works_year_is_dropped() -> None:
     assert built(None, openalex=record).fields["number"].value is None
 
 
+def test_an_openalex_year_that_is_not_a_number_dates_no_issue_label() -> None:
+    record = openalex_record()
+    record["publication_year"] = True
+    record["biblio"] = {"issue": "1"}
+    entry = built(None, openalex=record)
+    assert entry.value("year") is None
+    # `True` counts as 1, which must not make the issue `1` a date.
+    assert entry.value("number") == "1"
+
+
 def test_an_entry_with_no_record_still_carries_its_doi() -> None:
     doi = built(None).fields["doi"]
     assert (doi.value, doi.label, doi.source) == (DOI, Label.COPIED, "doi")
