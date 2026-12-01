@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from citefinder.bib import parse_entries
+from citefinder.bib import braces_balanced, parse_entries
 
 
 def bib_to_table(text: str) -> pl.DataFrame:
@@ -37,19 +37,6 @@ def bib_to_table(text: str) -> pl.DataFrame:
     return df.select(["key", "entry_type", *other])
 
 
-def _braces_balanced(s: str) -> bool:
-    """Whether every `}` in `s` closes an earlier `{` and none stay open."""
-    depth = 0
-    for ch in s:
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth < 0:
-                return False
-    return depth == 0
-
-
 def table_to_bib(df: pl.DataFrame, indent: str = "  ") -> str:
     """Serialize a `bib_to_table`-shaped DataFrame back to a `.bib` string.
 
@@ -66,7 +53,7 @@ def table_to_bib(df: pl.DataFrame, indent: str = "  ") -> str:
         fields = [(c, row[c]) for c in field_cols if row[c] is not None]
         for c, v in fields:
             # Values are emitted verbatim in `{...}`; a stray brace breaks re-parsing.
-            if not _braces_balanced(str(v)):
+            if not braces_balanced(str(v)):
                 raise ValueError(
                     f"field {c!r} in entry {row['key']!r} has unbalanced braces: {v!r}"
                 )

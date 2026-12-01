@@ -1,0 +1,531 @@
+"""Build `.bib` entries from Crossref and OpenAlex records, with provenance.
+
+`verify` checks a bib against the sources; this goes the other way. Every
+built field is a `BuiltField`: its value, the record path it came from, and a
+`Label` saying how far to trust it, so a guessed value never looks like a
+copied one.
+"""
+
+from __future__ import annotations
+
+import html
+import re
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any
+
+from citefinder.bib import braces_balanced, first_author_surname
+from citefinder.fragments import name_tokens
+from citefinder.models import CrossrefAuthor, CrossrefWork
+
+
+class Label(StrEnum):
+    """How a built value relates to the record it came from."""
+
+    COPIED = "copied"
+    """As in the record."""
+    NORMALIZED = "normalized"
+    """Changed without loss: entities, dashes, a joined subtitle, a DOI prefix."""
+    INFERRED = "inferred"
+    """From a rule that can be wrong: a choice between years, a restored case."""
+    OVERRIDE = "override"
+    """From the corrections file."""
+
+
+@dataclass
+class BuiltField:
+    """One built value and where it came from.
+
+    `value` is `None` for a field a rule dropped. `raw` is the record's own
+    value, kept when the built value differs from it, and `other` is what the
+    other source gave for an inferred field.
+    """
+
+    value: str | None
+    label: Label
+    source: str | None = None  # "crossref" | "openalex" | "doi" | "overrides"
+    path: str | None = None  # where in the source's record
+    raw: Any = None
+    other: Any = None
+    reason: str = ""
+
+
+# Bib fields in the order an entry writes them.
+BIB_FIELDS = (
+    "author",
+    "title",
+    "year",
+    "journal",
+    "booktitle",
+    "publisher",
+    "volume",
+    "number",
+    "pages",
+    "doi",
+)
+# What a provenance line carries: the bib fields plus the key and the type.
+PROVENANCE_FIELDS = ("key", "entry_type", *BIB_FIELDS)
+
+
+@dataclass
+class BuiltEntry:
+    """One bib entry: the DOI it was built for and a `BuiltField` per field."""
+
+    doi: str  # the DOI looked up, which the record's own can differ from
+    fields: dict[str, BuiltField] = field(default_factory=dict)
+
+    def value(self, name: str) -> str | None:
+        built = self.fields.get(name)
+        return built.value if built is not None else None
+
+    @property
+    def key(self) -> str:
+        return self.value("key") or ""
+
+    @property
+    def etype(self) -> str:
+        return self.value("entry_type") or "misc"
+
+    def inferred(self) -> list[tuple[str, BuiltField]]:
+        """The fields a rule guessed, in provenance order."""
+        return [
+            (name, built)
+            for name in PROVENANCE_FIELDS
+            if (built := self.fields.get(name)) is not None
+            and built.label == Label.INFERRED
+        ]
+
+
+# --- shared rules -----------------------------------------------------------
+
+
+def _clean(text: str) -> str:
+    """`text` with HTML entities unescaped and whitespace collapsed.
+
+    A value is written inside `{...}`, where a stray brace breaks the entry,
+    so braces that do not balance are dropped.
+    """
+    out = re.sub(r"\s+", " ", html.unescape(text)).strip()
+    return out if braces_balanced(out) else re.sub(r"[{}]", "", out)
+
+
+def _text(raw: str | None, source: str, path: str) -> BuiltField | None:
+    """A text value: copied when `_clean` leaves it alone, else normalized."""
+    if not raw:
+        return None
+    value = _clean(raw)
+    if not value:
+        return None
+    if value == raw:
+        return BuiltField(value, Label.COPIED, source, path)
+    return BuiltField(value, Label.NORMALIZED, source, path, raw=raw)
+
+
+_CAPS_WORD_RE = re.compile(r"[^\W\d_]{2,}")
+_FIRST_LETTER_RE = re.compile(r"[^\W\d_]")
+# Words a restored title keeps in lower case unless they open it.
+_SMALL_WORDS = frozenset(
+    "a an and as at but by for from in into nor of on or the to via vs with".split()
+)
+
+
+def _is_all_caps(title: str) -> bool:
+    """Whether `title` is set in capitals: two or more words, none in lower case.
+
+    A script without case (CJK, Arabic) has no upper-case words and is left alone.
+    """
+    words = [w for w in _CAPS_WORD_RE.findall(title) if w.isupper()]
+    return len(words) >= 2 and title == title.upper()
+
+
+def _restore_case(title: str) -> str:
+    """`title` in title case, small words lowered except at the start of a clause.
+
+    An acronym is lowered with the rest (`DNA` becomes `Dna`), which is why a
+    restored title is labeled inferred.
+    """
+    out: list[str] = []
+    opens_clause = True
+    for word in title.split(" "):
+        lower = word.lower()
+        if not opens_clause and lower in _SMALL_WORDS:
+            out.append(lower)
+        else:
+            out.append(_FIRST_LETTER_RE.sub(lambda m: m.group().upper(), lower, 1))
+        opens_clause = word.endswith((":", "?", "!", "."))
+    return " ".join(out)
+
+
+def _restore_title(built: BuiltField) -> BuiltField:
+    """`built`, or its case-restored form when the title is set in capitals."""
+    value = built.value or ""
+    if not _is_all_caps(value):
+        return built
+    return BuiltField(
+        _restore_case(value),
+        Label.INFERRED,
+        built.source,
+        built.path,
+        raw=built.raw if built.raw is not None else value,
+        reason="title in capitals, case restored by rule",
+    )
+
+
+_DATE_WORD_RE = re.compile(
+    r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?"
+    r"|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+    r"|spring|summer|autumn|fall|winter)\b",
+    re.IGNORECASE,
+)
+# `2020-06`, `2020/06/15`, `06/2020`.
+_DATE_NUMERIC_RE = re.compile(
+    r"(?:1[89]|20)\d\d[-/.]\d{1,2}(?:[-/.]\d{1,2})?|\d{1,2}[-/.](?:1[89]|20)\d\d"
+)
+
+
+def _is_date_label(issue: str, years: set[int]) -> bool:
+    """Whether an issue label is a date: a month, a season, or the work's year."""
+    if _DATE_WORD_RE.search(issue) or _DATE_NUMERIC_RE.fullmatch(issue):
+        return True
+    return issue.isascii() and issue.isdigit() and int(issue) in years
+
+
+def _number(
+    raw: str | None, source: str, path: str, years: set[int]
+) -> BuiltField | None:
+    """The issue as `number`, dropped when the label is a date."""
+    built = _text(raw, source, path)
+    if built is None or not _is_date_label(built.value or "", years):
+        return built
+    return BuiltField(
+        None,
+        Label.INFERRED,
+        source,
+        path,
+        raw=raw,
+        reason=f"issue label {built.value!r} reads as a date, dropped",
+    )
+
+
+# A page range's separator: hyphens, U+2010, U+2011, and the en and em dash.
+_PAGE_RANGE_RE = re.compile(r"\s*[-‐‑–—]+\s*")
+
+
+def _pages(raw: str | None, source: str, path: str) -> BuiltField | None:
+    """A page range with `--` between its ends."""
+    if not raw:
+        return None
+    value = _PAGE_RANGE_RE.sub("--", _clean(raw))
+    if not value:
+        return None
+    if value == raw:
+        return BuiltField(value, Label.COPIED, source, path)
+    return BuiltField(value, Label.NORMALIZED, source, path, raw=raw)
+
+
+# Which field a container name goes in, by entry type; other types carry none.
+_CONTAINER_FIELD = {
+    "article": "journal",
+    "incollection": "booktitle",
+    "inproceedings": "booktitle",
+}
+# Entry types that name their publisher.
+_PUBLISHER_TYPES = frozenset({"book", "incollection", "inproceedings"})
+
+
+# --- Crossref ---------------------------------------------------------------
+
+# Crossref types with one BibTeX counterpart. Any other type is a guess.
+CROSSREF_TYPES = {
+    "journal-article": "article",
+    "proceedings-article": "inproceedings",
+    "book-chapter": "incollection",
+    "book": "book",
+    "monograph": "book",
+    "edited-book": "book",
+    "reference-book": "book",
+    "report": "techreport",
+}
+
+
+def _crossref_type(work: CrossrefWork) -> BuiltField:
+    raw = work.get("type")
+    mapped = CROSSREF_TYPES.get(raw or "")
+    if mapped is not None:
+        return BuiltField(mapped, Label.NORMALIZED, "crossref", "type", raw=raw)
+    return BuiltField(
+        "misc",
+        Label.INFERRED,
+        "crossref",
+        "type",
+        raw=raw,
+        reason=f"no BibTeX type for Crossref type {raw!r}",
+    )
+
+
+def _crossref_title(work: CrossrefWork) -> BuiltField | None:
+    """`title` joined with `subtitle` as `title: subtitle`."""
+    titles = work.get("title") or []
+    raw = titles[0] if titles else ""
+    main = _clean(raw or "")
+    if not main:
+        return None
+    subs = work.get("subtitle") or []
+    raw_sub = subs[0] if subs else ""
+    sub = _clean(raw_sub or "")
+    # Some deposits repeat the subtitle at the end of the title.
+    if sub and not main.casefold().endswith(sub.casefold()):
+        built = BuiltField(
+            f"{main.rstrip(': ')}: {sub}",
+            Label.NORMALIZED,
+            "crossref",
+            "title[0] + subtitle[0]",
+            raw=[raw, raw_sub],
+        )
+    elif main == raw:
+        built = BuiltField(main, Label.COPIED, "crossref", "title[0]")
+    else:
+        built = BuiltField(main, Label.NORMALIZED, "crossref", "title[0]", raw=raw)
+    return _restore_title(built)
+
+
+_NAME_KEYS = ("family", "given", "suffix", "name")
+
+
+def _crossref_person(author: CrossrefAuthor) -> str | None:
+    """One author in BibTeX form: `Family, Given`, or a braced organisation."""
+    family = _clean(author.get("family") or "")
+    given = _clean(author.get("given") or "")
+    if family:
+        suffix = _clean(author.get("suffix") or "")
+        return ", ".join(part for part in (family, suffix, given) if part)
+    # Braces keep an organisation's name from being split into given and family.
+    name = _clean(author.get("name") or "") or given
+    return f"{{{name}}}" if name else None
+
+
+def _crossref_authors(work: CrossrefWork) -> BuiltField | None:
+    """`family, given` per author, joined with ` and `."""
+    authors = [a for a in work.get("author") or [] if isinstance(a, dict)]
+    names = [name for a in authors if (name := _crossref_person(a))]
+    if not names:
+        return None
+    value = " and ".join(names)
+    kept: list[dict[str, str]] = []
+    for author in authors:
+        parts: dict[str, Any] = dict(author)
+        kept.append({k: parts[k] for k in _NAME_KEYS if parts.get(k)})
+    if any(_clean(part) != part for author in kept for part in author.values()):
+        return BuiltField(value, Label.NORMALIZED, "crossref", "author", raw=kept)
+    return BuiltField(value, Label.COPIED, "crossref", "author")
+
+
+# Date fields a year is read from, best first. `issued` is the earliest of the
+# print and online dates, so it differs from `published-print` exactly when
+# the work went online in an earlier year than its issue.
+_YEAR_KEYS = ("published-print", "issued", "published-online", "published")
+
+
+def _crossref_years(work: CrossrefWork) -> dict[str, int]:
+    """The year each date field carries, for those that carry one."""
+    record: dict[str, Any] = dict(work)
+    years: dict[str, int] = {}
+    for key in (*_YEAR_KEYS, "created"):
+        block = record.get(key)
+        parts: Any = block.get("date-parts") if isinstance(block, dict) else None
+        try:
+            # `[[None]]` on an undated work, `[]` or nothing on a sparse one.
+            years[key] = int(parts[0][0])
+        except (TypeError, ValueError, IndexError, KeyError):
+            continue
+    return years
+
+
+def _crossref_year(work: CrossrefWork) -> BuiltField | None:
+    """The issue's year: `published-print`, else `issued`.
+
+    Inferred when the date fields disagree, and when only the deposit date
+    (`created`) carries a year.
+    """
+    years = _crossref_years(work)
+    chosen = next((key for key in _YEAR_KEYS if key in years), None)
+    if chosen is None:
+        if "created" not in years:
+            return None
+        return BuiltField(
+            str(years["created"]),
+            Label.INFERRED,
+            "crossref",
+            "created.date-parts[0][0]",
+            raw={"created": years["created"]},
+            reason="no publication date, year taken from the deposit date",
+        )
+    year = years[chosen]
+    path = f"{chosen}.date-parts[0][0]"
+    dated = {key: years[key] for key in _YEAR_KEYS if key in years}
+    rivals = [f"{key} {y}" for key, y in dated.items() if y != year]
+    if not rivals:
+        return BuiltField(str(year), Label.COPIED, "crossref", path)
+    return BuiltField(
+        str(year),
+        Label.INFERRED,
+        "crossref",
+        path,
+        raw=dated,
+        reason=f"{chosen} {year} chosen over {', '.join(rivals)}",
+    )
+
+
+def _crossref_doi(doi: str, work: CrossrefWork) -> BuiltField:
+    """The DOI looked up, in the record's spelling when the two are the same.
+
+    A record can carry another DOI (a previous version's, an alias); the one
+    looked up is kept, and flagged.
+    """
+    record = work.get("DOI") or ""
+    if record.casefold() == doi.casefold():
+        return BuiltField(record, Label.COPIED, "crossref", "DOI")
+    return BuiltField(
+        doi,
+        Label.INFERRED,
+        "doi",
+        raw=record or None,
+        reason=f"the DOI looked up, kept over the record's {record or 'missing'} DOI",
+    )
+
+
+def _crossref_fields(doi: str, work: CrossrefWork) -> dict[str, BuiltField]:
+    """Every field a Crossref record gives, keyed by provenance field name."""
+    etype = _crossref_type(work)
+    containers = [c for c in work.get("container-title") or [] if c]
+    candidates: dict[str, BuiltField | None] = {
+        "entry_type": etype,
+        "author": _crossref_authors(work),
+        "title": _crossref_title(work),
+        "year": _crossref_year(work),
+        "volume": _text(work.get("volume"), "crossref", "volume"),
+        "number": _number(
+            work.get("issue"), "crossref", "issue", set(_crossref_years(work).values())
+        ),
+        "pages": _pages(work.get("page"), "crossref", "page"),
+        "doi": _crossref_doi(doi, work),
+    }
+    container_field = _CONTAINER_FIELD.get(etype.value or "")
+    if container_field and containers:
+        candidates[container_field] = _text(
+            containers[0], "crossref", "container-title[0]"
+        )
+    if etype.value in _PUBLISHER_TYPES:
+        candidates["publisher"] = _text(work.get("publisher"), "crossref", "publisher")
+    return {name: built for name, built in candidates.items() if built is not None}
+
+
+# --- keys -------------------------------------------------------------------
+
+# Title words a key skips.
+_KEY_STOPWORDS = frozenset(
+    "a an and are as at by for from in is of on or the to with".split()
+)
+
+
+def _ascii(tokens: tuple[str, ...]) -> list[str]:
+    """`tokens` cut to their ASCII letters and digits, empty ones dropped."""
+    cut = ("".join(c for c in token if c.isascii() and c.isalnum()) for token in tokens)
+    return [token for token in cut if token]
+
+
+def entry_key(author: str | None, year: str | None, title: str | None) -> str:
+    """A citation key: first family name, year, first title word, as `doe2021study`.
+
+    Lower-case ASCII with diacritics folded; a title's stopwords are skipped.
+    Empty when no part gives anything.
+    """
+    family = ""
+    if author:
+        try:
+            family = "".join(_ascii(name_tokens(first_author_surname(author))))
+        except Exception:  # bibtexparser raises on a name it cannot split
+            family = ""
+    words = _ascii(name_tokens(title or ""))
+    word = next((w for w in words if w not in _KEY_STOPWORDS), "")
+    return f"{family}{(year or '').strip()}{word}"
+
+
+def _key_field(entry: BuiltEntry) -> BuiltField:
+    """The rule-made key for `entry`, from its fields as built."""
+    key = entry_key(entry.value("author"), entry.value("year"), entry.value("title"))
+    if not key:
+        # No author, year, or title: fall back to the DOI's own characters.
+        key = "".join(c for c in entry.doi.lower() if c.isascii() and c.isalnum())
+    return BuiltField(
+        key, Label.NORMALIZED, reason="first family name, year, first title word"
+    )
+
+
+def assign_keys(entries: list[BuiltEntry]) -> None:
+    """Give every entry without a key its rule-made one, unique across `entries`.
+
+    A key already set (an override) is kept as written. The first entry to
+    take a rule-made key keeps it plain; later ones get `b`, `c`, and so on,
+    so a DOI added at the end of a list renames nothing above it.
+    """
+    taken = {entry.key for entry in entries if entry.key}
+    for entry in entries:
+        if entry.key:
+            continue
+        built = _key_field(entry)
+        base = built.value or ""
+        key, n = base, 1
+        while key in taken:
+            n += 1
+            key = f"{base}{_suffix(n)}"
+        if key != base:
+            built.value = key
+            built.reason = f"{built.reason}; {_suffix(n)!r} added, {base} is taken"
+        taken.add(key)
+        entry.fields["key"] = built
+
+
+def _suffix(n: int) -> str:
+    """The key suffix for the `n`-th entry sharing a key: `b`, `c`, ... `z`, `ba`."""
+    letters = ""
+    n -= 1
+    while n:
+        n, digit = divmod(n, 26)
+        letters = chr(ord("a") + digit) + letters
+    return letters
+
+
+# --- building and rendering -------------------------------------------------
+
+
+def build_entry(doi: str, crossref: CrossrefWork | None) -> BuiltEntry:
+    """Build the entry for `doi` from its Crossref record.
+
+    The key is left unset; `assign_keys` gives one, since a key has to be
+    unique across the whole bib.
+    """
+    entry = BuiltEntry(doi=doi)
+    if crossref is not None:
+        entry.fields.update(_crossref_fields(doi, crossref))
+    return entry
+
+
+def render_entry(entry: BuiltEntry) -> str:
+    """One entry as BibTeX. The title is double-braced so its case survives."""
+    lines = [f"@{entry.etype}{{{entry.key}"]
+    for name in BIB_FIELDS:
+        value = entry.value(name)
+        if not value:
+            continue
+        if name == "title":
+            value = f"{{{value}}}"
+        lines.append(f"  {name} = {{{value}}}")
+    return ",\n".join(lines) + "\n}"
+
+
+def render_bib(entries: list[BuiltEntry]) -> str:
+    """Every entry as one `.bib` string, a blank line apart."""
+    if not entries:
+        return ""
+    return "\n\n".join(render_entry(entry) for entry in entries) + "\n"
