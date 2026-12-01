@@ -557,11 +557,15 @@ def doi(
     max_retries: int | None = OpenAlexMaxRetriesOption,
     min_interval: float | None = OpenAlexMinIntervalOption,
 ) -> None:
-    """Look up a single DOI via OpenAlex."""
+    """Look up a single DOI via OpenAlex.
+
+    A `https://doi.org/` URL or a `doi:` label is reduced to the bare DOI
+    first, so every spelling of a DOI shares one cache entry.
+    """
     client = _openalex_client(
         cache, cache_dir, mailto, api_key, max_retries, min_interval
     )
-    _emit_or_exit(client.lookup_doi(doi), doi)
+    _emit_or_exit(client.lookup_doi(normalize_doi(doi)), doi)
 
 
 @app.command()
@@ -1597,9 +1601,14 @@ def crossref_doi(
     max_retries: int | None = CrossrefMaxRetriesOption,
     min_interval: float | None = CrossrefMinIntervalOption,
 ) -> None:
-    """Look up a single DOI via Crossref."""
+    """Look up a single DOI via Crossref.
+
+    A `https://doi.org/` URL or a `doi:` label is reduced to the bare DOI
+    first, so every spelling of a DOI shares one cache entry.
+    """
+    bare = normalize_doi(doi)
     # Crossref never indexes DataCite DOIs; skip the guaranteed 404.
-    registrar = datacite_registrar(normalize_doi(doi))
+    registrar = datacite_registrar(bare)
     if registrar is not None:
         typer.echo(
             f"{doi}: {datacite_note(registrar)}; "
@@ -1608,7 +1617,7 @@ def crossref_doi(
         )
         raise typer.Exit(code=1)
     client = _crossref_client(cache, cache_dir, mailto, max_retries, min_interval)
-    _emit_or_exit(client.lookup_doi(doi), doi)
+    _emit_or_exit(client.lookup_doi(bare), doi)
 
 
 @crossref_app.command("search")
