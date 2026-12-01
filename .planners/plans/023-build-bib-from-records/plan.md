@@ -1,7 +1,7 @@
 ---
 id: 23
 slug: build-bib-from-records
-status: implemented
+status: active
 branch: feature/023-build-bib-from-records
 created: 2026-11-23T15:00:53-08:00
 concluded:
@@ -186,3 +186,4 @@ flagged as inferred.
 - **2026-12-01T14:55:10-08:00** — Step 5, the docs: docs/build-bib.md (the files, the field table with each source's path, the four labels, how often each rule fires, the corrections file, a provenance line), a README section and CLI lines, the changelog, and a build-bib reference plus a sixth core operation in the use-citefinder skill (1.4.0, stub regenerated). The name-split measure is measure_name_splits.py beside this plan; it prints counts only. Counts in the docs are from one build of 171 cached DOI lookups, 135 with a Crossref record: year inferred on 19 (14%), title on 10 (4 in capitals, 6 with tags), entry type on 3; all 36 OpenAlex-only entries carry an inferred author and type, and 26 of them a journal from the DOI prefix; the kept-DOI rule fired on 10 of 171. Running the documented flow on two DOIs found that citefinder doi cached a URL-form DOI under a URL-form key the build does not read, so doi and crossref doi now reduce any spelling to the bare DOI before the lookup, as verify already did (the commit before this one).
 - **2026-12-01T14:56:03-08:00** — Final checks at 9d03a2d, with origin/dev unmoved since the branch started (0 behind): ruff check and format, pyrefly, and 701 tests pass, coverage 98.45% (build.py 99%). The documented flow was run for real on two DOIs in a scratch directory: lookups cached with --cache-dir, then build-bib wrote the bib and provenance.jsonl. Not done, from the spec: the opt-in marker inside the .bib (the spec calls it opt-in at most), and the author-profile full_name idea for settling a name split (the spec marks it not verified). Left open for the review: the three open questions, answered in the entries for steps 3 and 4.
 - **2026-12-01T14:56:05-08:00** — Implemented: 8 commits ahead of `dev`.
+- **2026-12-01T15:00:53-08:00** — Reactivated: back to active after review.
