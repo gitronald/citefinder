@@ -117,6 +117,25 @@ def test_a_field_overridden_twice_is_refused() -> None:
         parsed(one + one)
 
 
+@pytest.mark.parametrize("spelling", [DOI.upper(), f"https://doi.org/{DOI}"])
+def test_a_field_overridden_twice_under_two_spellings_of_a_doi_is_refused(
+    spelling: str,
+) -> None:
+    """Every spelling of a DOI corrects one entry, so the second is a repeat."""
+    body = 'field = "year"\nvalue = "2020"\nreason = "r"\n'
+    with pytest.raises(ValueError, match="year: overridden twice"):
+        parsed(f'[["{DOI}"]]\n{body}[["{spelling}"]]\n{body}')
+
+
+def test_author_and_author_n_under_two_spellings_of_a_doi_are_refused() -> None:
+    text = (
+        f'[["{DOI}"]]\nfield = "author"\nvalue = "Doe, J."\nreason = "r"\n'
+        f'[["{DOI.upper()}"]]\nfield = "author.1"\nvalue = "Doe, J."\nreason = "r"\n'
+    )
+    with pytest.raises(ValueError, match="override the same field"):
+        parsed(text)
+
+
 def test_author_and_author_n_together_are_refused() -> None:
     text = (
         f'[["{DOI}"]]\nfield = "author"\nvalue = "Doe, J."\nreason = "r"\n'

@@ -859,11 +859,14 @@ def parse_overrides(data: dict[str, Any]) -> list[Override]:
     has to stand on its own.
     """
     overrides: list[Override] = []
+    # The fields corrected so far, per DOI: one DOI can head more than one
+    # table when it is spelled two ways (another case, a `https://doi.org/` URL).
+    corrected: dict[str, set[str]] = {}
     for raw_doi, items in data.items():
         doi = normalize_doi(raw_doi)
         if not isinstance(items, list):
             raise ValueError(f'{raw_doi}: write each override as [["{raw_doi}"]]')
-        seen: set[str] = set()
+        seen = corrected.setdefault(doi.casefold(), set())
         for item in items:
             if not isinstance(item, dict):
                 raise ValueError(f'{raw_doi}: write each override as [["{raw_doi}"]]')
