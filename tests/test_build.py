@@ -143,7 +143,7 @@ def test_unbalanced_braces_are_dropped_from_a_value() -> None:
     assert title.label == Label.NORMALIZED
 
 
-def test_inline_markup_is_removed_from_a_title_and_flagged() -> None:
+def test_inline_markup_is_removed_from_a_title_as_a_normalization() -> None:
     record = crossref_record()
     record["title"] = [
         "Control of an Annual (<i>Examplea  rugosa</i>) with F<sub>1</sub>"
@@ -151,7 +151,8 @@ def test_inline_markup_is_removed_from_a_title_and_flagged() -> None:
     del record["subtitle"]
     title = built(record).fields["title"]
     assert title.value == "Control of an Annual (Examplea rugosa) with F1"
-    assert title.label == Label.INFERRED
+    # Cleaning, not a guess: the title is not listed among the inferred fields.
+    assert title.label == Label.NORMALIZED
     assert title.raw == record["title"][0]
     assert title.reason == "markup removed from the title: <i>, <sub>"
 
@@ -169,6 +170,8 @@ def test_markup_and_capitals_give_both_reasons() -> None:
     record["title"] = "A STUDY OF <i>THINGS</i>"
     title = built(None, openalex=record).fields["title"]
     assert title.value == "A Study of Things"
+    # The restored case is the guess; the reason keeps both changes.
+    assert title.label == Label.INFERRED
     assert title.reason == (
         "markup removed from the title: <i>; title in capitals, case restored"
     )

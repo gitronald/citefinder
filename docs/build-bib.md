@@ -80,10 +80,12 @@ Each built field carries one label, in `provenance.jsonl` and in the library's
 `BuiltField`:
 
 - `copied`: as in the record.
-- `normalized`: changed without loss. HTML entities unescaped, whitespace
-  collapsed, a subtitle joined, `-` made `--` in a page range, the
+- `normalized`: cleaned, with nothing guessed. HTML entities unescaped,
+  whitespace collapsed, inline tags (`<i>`, `<sub>`, `<scp>`) removed from a
+  title, a subtitle joined, `-` made `--` in a page range, the
   `https://doi.org/` prefix removed, a Crossref type mapped to its one BibTeX
-  type.
+  type. The field keeps the record's own value in `raw`, so italics a tag
+  marked can be restored by an override.
 - `inferred`: from a rule that can be wrong. The field keeps the record's own
   value in `raw`, what the other source gave in `other`, and a `reason`.
 - `override`: from `overrides.toml`. The field keeps the value it replaced in
@@ -105,12 +107,12 @@ except for the name split, which was checked against Crossref.
 | `author` | Always from OpenAlex, which gives one name string per author. The string is split by BibTeX's own rules: the last word is the family name, with any lower-case particles before it. | Wrong for 6 of 529 authors (1.1%), in 6 of 135 works (4.4%) |
 | entry type | Always from OpenAlex, whose `article` covers journal articles and conference papers alike. From Crossref, only for a type with no BibTeX counterpart, which becomes `misc`. | 3 of 135 Crossref records, all 36 OpenAlex ones |
 | `year` | The record's date fields disagree, most often a print year after the online year, and the print year is chosen. Also when only the deposit date carries a year. | 19 of 135 Crossref records (14%) |
-| `title` | The title is in capitals and its case is restored, or it carries inline tags (`<i>`, `<sub>`, `<scp>`) and they are removed. | 4 in capitals, 6 with tags, of 135 |
+| `title` | The title is in capitals and its case is restored. | 4 of 135 |
 | `journal` | Crossref has no record and the DOI has a DataCite prefix: the journal is the repository's name (`arXiv`, `Zenodo`). | 26 of the 36 OpenAlex-only entries |
 | `number` | The issue label reads as a date (a month, a season, the work's year) and is dropped. | 0 of 135 |
 | `doi` | The record carries a different DOI from the one looked up, such as a previous version's. The DOI looked up is kept. | 10 of 171 |
 
-On that build, 31 of the 135 entries with a Crossref record carried at least
+On that build, 27 of the 135 entries with a Crossref record carried at least
 one inferred field, as did all 36 without one.
 
 ### The name split

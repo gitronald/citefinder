@@ -43,7 +43,7 @@ cached lookup, run the command it prints.
 | Label | Meaning | What to do |
 | --- | --- | --- |
 | `copied` | as in the record | nothing |
-| `normalized` | changed without loss: entities, whitespace, a joined subtitle, `--` in pages, the DOI prefix, a Crossref type with one BibTeX type | nothing |
+| `normalized` | cleaned, with nothing guessed: entities, whitespace, inline tags removed from a title, a joined subtitle, `--` in pages, the DOI prefix, a Crossref type with one BibTeX type | nothing, unless a removed `<i>` marked a species name the bib should italicize |
 | `inferred` | a rule that can be wrong | check against the article |
 | `override` | from `overrides.toml` | nothing; a person checked it |
 
@@ -61,8 +61,7 @@ What gets inferred, and what to look at:
   the online year. See `{cli} doc use-citefinder/year-mismatches` for which
   to cite.
 - **`title`** when it was in capitals (case restored by rule, so an acronym
-  may now read `Dna`) or carried inline tags (`<i>`, `<sub>`: removed, so a
-  species name has lost its italics).
+  may now read `Dna`).
 - **`journal`** for an arXiv or Zenodo DOI Crossref does not index: the
   repository's name stands in.
 - **`number`** when the issue label read as a date and was dropped.

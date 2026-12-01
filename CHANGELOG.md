@@ -63,9 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Per-field provenance. Every built field carries its source, its record
   path, and a label: `copied`, `normalized`, `inferred` (a family name split
   from an OpenAlex name string, a print year chosen over an online one, a
-  title's case restored or its inline tags removed, a type mapping, an issue
-  label dropped as a date, the DOI looked up kept over the record's), or
-  `override`. An inferred field keeps the record's value and what the other
+  title's case restored, a type mapping, an issue label dropped as a date,
+  the DOI looked up kept over the record's), or `override`. An inferred field keeps the record's value and what the other
   source gave. The command lists each inferred field with its reason, and
   `--strict` fails, writing nothing, when there is one.
 - Corrections for `build-bib`. `overrides.toml` beside the DOI list holds

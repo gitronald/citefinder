@@ -382,7 +382,7 @@ for entry, name, field in build.inferred():
     print(entry.key, name, field.reason)  # every value a rule guessed
 ```
 
-Crossref's fields are used where Crossref has the DOI, and OpenAlex's where it does not or where Crossref lacks a field. Each field is a `BuiltField` with its `source`, its record `path`, and a label: `copied` (as in the record), `normalized` (changed without loss: entities, dashes, a joined subtitle), `inferred` (a rule that can be wrong: a family name split from an OpenAlex name string, a print year chosen over an online one, a title's case restored), or `override` (from a file of checked corrections). An inferred field keeps the record's own value and what the other source gave. [docs/build-bib.md](docs/build-bib.md) has the field table, how often each rule fires, and the corrections file.
+Crossref's fields are used where Crossref has the DOI, and OpenAlex's where it does not or where Crossref lacks a field. Each field is a `BuiltField` with its `source`, its record `path`, and a label: `copied` (as in the record), `normalized` (cleaned, with nothing guessed: entities, dashes, inline tags, a joined subtitle), `inferred` (a rule that can be wrong: a family name split from an OpenAlex name string, a print year chosen over an online one, a title's case restored), or `override` (from a file of checked corrections). An inferred field keeps the record's own value and what the other source gave. [docs/build-bib.md](docs/build-bib.md) has the field table, how often each rule fires, and the corrections file.
 
 ### Book metadata by ISBN
 

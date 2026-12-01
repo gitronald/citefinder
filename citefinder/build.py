@@ -41,7 +41,7 @@ class Label(StrEnum):
     COPIED = "copied"
     """As in the record."""
     NORMALIZED = "normalized"
-    """Changed without loss: entities, dashes, a joined subtitle, a DOI prefix."""
+    """Cleaned, with nothing guessed: entities, dashes, inline tags, a DOI prefix."""
     INFERRED = "inferred"
     """From a rule that can be wrong: a name split, a choice between years."""
     OVERRIDE = "override"
@@ -163,10 +163,11 @@ _TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9:-]*(?:\s[^<>]*)?/?>")
 
 
 def _strip_markup(built: BuiltField) -> BuiltField:
-    """`built` without inline tags, flagged: the italics they marked are lost.
+    """`built` without inline tags, normalized.
 
-    A species name or a subscript may need restoring by hand (`\\textit{...}`),
-    so the field is inferred and names the tags removed.
+    Removing a tag is cleaning, not a guess: the words are the record's. The
+    reason names the tags, since a species name or a subscript they marked may
+    be worth restoring by hand (`\\textit{...}`).
     """
     value = built.value or ""
     tags = list(dict.fromkeys(_TAG_RE.findall(value)))
@@ -175,7 +176,7 @@ def _strip_markup(built: BuiltField) -> BuiltField:
     opening = [tag for tag in tags if not tag.startswith("</")]
     return BuiltField(
         _clean(_TAG_RE.sub("", value)),
-        Label.INFERRED,
+        Label.NORMALIZED,
         built.source,
         built.path,
         raw=built.raw if built.raw is not None else value,
