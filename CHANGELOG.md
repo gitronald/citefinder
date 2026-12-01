@@ -54,6 +54,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The `use-citefinder` skill (now 1.3.0) covers the fragment check in its
   `given-names` reference: when to run it, how to read each verdict, and what
   it costs.
+- `citefinder build-bib <bib>` builds a `.bib` from cached Crossref and
+  OpenAlex records, with no network. It reads a DOI list (`dois.txt` in the
+  directory `verify` uses for that bib, or `--dois`), takes Crossref's fields
+  where Crossref has the DOI and OpenAlex's where it does not or lacks a
+  field, and writes the bib plus a `provenance.jsonl` there. A DOI whose
+  lookup is not cached is an error that names the lookup command.
+- Per-field provenance. Every built field carries its source, its record
+  path, and a label: `copied`, `normalized`, `inferred` (a family name split
+  from an OpenAlex name string, a print year chosen over an online one, a
+  title's case restored or its inline tags removed, a type mapping, an issue
+  label dropped as a date, the DOI looked up kept over the record's), or
+  `override`. An inferred field keeps the record's value and what the other
+  source gave. The command lists each inferred field with its reason, and
+  `--strict` fails, writing nothing, when there is one.
+- Corrections for `build-bib`. `overrides.toml` beside the DOI list holds
+  checked fixes keyed by DOI, each with a `field` (`author.N` for one author),
+  a `value`, a required `reason`, and optionally the `was` it corrects, which
+  makes a correction whose record has changed a warning.
+- `citefinder.build`: `build_bib`, `build_entry`, `render_bib`, `Build`,
+  `BuiltEntry`, and `BuiltField` (also importable from `citefinder`), with
+  `cached_lookups`, `read_dois`, `load_overrides`, and `provenance_row`.
+- [docs/build-bib.md](docs/build-bib.md): the field table, the labels, how
+  often each rule fires on a build of 171 cached lookups, and the measured
+  rate at which a name split from OpenAlex disagrees with Crossref's `family`
+  (6 of 529 authors).
+- The `use-citefinder` skill (now 1.4.0) covers `build-bib` as a sixth core
+  operation, with a `build-bib` reference for the labels and the corrections
+  file.
+
+### Changed
+
+- `citefinder doi` and `citefinder crossref doi` reduce a `https://doi.org/`
+  URL or a `doi:` label to the bare DOI before the lookup, as `verify` does,
+  so every spelling of a DOI shares one cache entry and `build-bib` finds it.
+  A lookup cached earlier under a URL spelling is not reused.
 
 ## [0.14.3] - 2026-11-13
 

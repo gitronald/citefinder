@@ -361,6 +361,29 @@ for entry in parse_entries(open("refs.bib").read()):
 
 Each `Result` reports a `Status` (matched / probable / mismatch / doi-not-found / not-indexed / unmatched / skip-source / error) plus the four signals — title, year, first-author surname, container — that drove the verdict. `BibCitation` and `Work` are the canonical shapes; `crossref_to_work` and `openalex_to_work` adapt source-specific JSON into `Work`. See `citefinder/signals.py` for the signal-check thresholds.
 
+### Building a bib from cached records
+
+`verify` checks a bib against the sources; `build_bib` goes the other way, from cached lookups to entries. It makes no network request, so the same DOI list, caches, and corrections give the same bib:
+
+```python
+from pathlib import Path
+
+from citefinder import build_bib, render_bib
+from citefinder.build import cached_lookups, read_dois
+from citefinder.cache import read_records
+
+build = build_bib(
+    read_dois(open("dois.txt").read()),
+    cached_lookups(read_records(Path("crossref.jsonl")), "crossref"),
+    cached_lookups(read_records(Path("openalex.jsonl")), "openalex"),
+)
+print(render_bib(build.entries))
+for entry, name, field in build.inferred():
+    print(entry.key, name, field.reason)  # every value a rule guessed
+```
+
+Crossref's fields are used where Crossref has the DOI, and OpenAlex's where it does not or where Crossref lacks a field. Each field is a `BuiltField` with its `source`, its record `path`, and a label: `copied` (as in the record), `normalized` (changed without loss: entities, dashes, a joined subtitle), `inferred` (a rule that can be wrong: a family name split from an OpenAlex name string, a print year chosen over an online one, a title's case restored), or `override` (from a file of checked corrections). An inferred field keeps the record's own value and what the other source gave. [docs/build-bib.md](docs/build-bib.md) has the field table, how often each rule fires, and the corrections file.
+
 ### Book metadata by ISBN
 
 Most trade books have no DOI, so Crossref and OpenAlex return `unmatched` or a same-word article, and the fields a book citation needs — full title with subtitle, publisher or imprint, place of publication, year — go unchecked. `book_record` runs the chain a librarian would: the ISBN to an [Open Library](https://openlibrary.org) edition, its Library of Congress Control Number to the [Library of Congress](https://www.loc.gov) catalog record (the Cataloging in Publication data printed on the copyright page), merged field by field with the catalog winning:
@@ -424,6 +447,11 @@ citefinder verify refs.bib --out path/to/output/dir/     # custom output directo
 citefinder verify refs.bib --no-fallback                 # skip the shared cache; read only this run's
 citefinder verify refs.bib --books                       # + check @book/@inbook/@incollection by ISBN
 
+# .bib from cached records (no network; see docs/build-bib.md)
+citefinder build-bib paper/refs.bib                      # DOIs from <cache-dir>/paper/dois.txt
+citefinder build-bib paper/refs.bib --strict             # fail, writing nothing, on any guessed field
+citefinder build-bib paper/refs.bib --dois dois.txt --overrides fixes.toml
+
 # Books by ISBN: Open Library, then the Library of Congress
 citefinder isbn 978-0-374-61932-9                        # merged record, each field with its source
 citefinder isbn 9780374619329 --no-loc                   # stop at Open Library
@@ -479,6 +507,8 @@ With `--books`, a book entry that has an `isbn` and no `doi` is checked against 
 
 `bib-to-table` and `table-to-bib` are inverses: the first turns a `.bib` into a wide table (terminal view by default, `--csv` for piping), the second reads such a CSV back into a `.bib`. Useful for spreadsheet-style review or bulk edits before regenerating the file. The round-trip is lossless on data; within-entry field order and source-file formatting are not preserved. Input that cannot round-trip — a bib field named `key` or `entry_type`, a cell with unbalanced braces — is refused with an error and exit 1 rather than written out with data silently lost.
 
+`build-bib` writes the `.bib` and, under the cache root in the directory `verify` uses for that bib, a `provenance.jsonl` with one line per entry: every field, where it came from, and whether it was copied, normalized, inferred, or overridden. It ends by listing each inferred field with its reason. A fix goes in `overrides.toml` in that directory, keyed by DOI with a `field`, a `value`, and a `reason`, and the field is labeled `override` on the next build. The build reads only cached lookups: a DOI that was never looked up is an error naming the command to run.
+
 ### CLI arguments
 
 - `--cache PATH` — JSONL cache path. Defaults to `<cache_dir>/openalex.jsonl`
@@ -486,7 +516,9 @@ With `--books`, a book entry that has an `isbn` and no `doi` is checked against 
   subcommands, with `cache_dir` falling back to `~/.cache/citefinder/`.
   Separate files so sources don't mix. Overrides `--cache-dir`.
 - `--cache-dir DIR` — Directory the cache path derives from; for `verify`,
-  the directory its `<bib-dir>[-<bib-stem>]/<source>/` output goes under. Also
+  the directory its `<bib-dir>[-<bib-stem>]/<source>/` output goes under, and
+  for `build-bib` the directory holding both the shared caches it reads and
+  the bib's `<bib-dir>[-<bib-stem>]/` files. Also
   `CITEFINDER_CACHE_DIR` in the env or `cache_dir` in a project or user
   config. For per-project caches, set it once in the project config rather
   than passing a flag on every command — see
