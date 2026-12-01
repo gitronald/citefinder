@@ -32,6 +32,17 @@ from citefinder._base import (
 from citefinder.adapters import AuthorProfile, openalex_to_author
 from citefinder.bib import normalize_doi, parse_entries
 from citefinder.books import BookLookup
+from citefinder.build import (
+    SOURCES,
+    Build,
+    Override,
+    build_bib,
+    cached_lookups,
+    load_overrides,
+    provenance_row,
+    read_dois,
+    render_bib,
+)
 from citefinder.cache import (
     SOURCE_HOSTS,
     MergeStats,
@@ -206,6 +217,16 @@ VerifyCacheDirOption = typer.Option(
     help=_CACHE_DIR_HELP.format(
         what="output dir",
         layout="<bib-dir>[-<bib-stem>]/<source>/",
+        default="data/citefinder under the working directory",
+    ),
+)
+BuildCacheDirOption = typer.Option(
+    None,
+    "--cache-dir",
+    help=_CACHE_DIR_HELP.format(
+        what="build",
+        layout="<source>.jsonl for the records, "
+        "<cache-dir>/<bib-dir>[-<bib-stem>]/ for the bib's own files",
         default="data/citefinder under the working directory",
     ),
 )
@@ -481,8 +502,8 @@ def _shared_fallback(
 _PRIMARY_BIB_STEM = "refs"
 
 
-def _verify_out_dir(bib_file: Path, source: str, cache_dir: Path | None) -> Path:
-    """The default `verify` output dir: `<root>/<bib-dir>[-<bib-stem>]/<source>/`.
+def _bib_dir(bib_file: Path, cache_dir: Path | None) -> Path:
+    """Where a bib's files live under the cache root: `<root>/<bib-dir>[-<bib-stem>]/`.
 
     The stem suffix is omitted for `refs.bib`. The path is made absolute
     first, without resolving symlinks, so a linked directory keeps its name.
@@ -491,7 +512,12 @@ def _verify_out_dir(bib_file: Path, source: str, cache_dir: Path | None) -> Path
     name = bib.parent.name
     if bib.stem != _PRIMARY_BIB_STEM:
         name = f"{name}-{bib.stem}"
-    return _verify_root(cache_dir) / name / source
+    return _verify_root(cache_dir) / name
+
+
+def _verify_out_dir(bib_file: Path, source: str, cache_dir: Path | None) -> Path:
+    """The default `verify` output dir: `<bib's dir under the root>/<source>/`."""
+    return _bib_dir(bib_file, cache_dir) / source
 
 
 def _require_file(path: Path, label: str = "", code: int = 1) -> None:
@@ -1148,6 +1174,145 @@ def verify(
     (out_dir / "results.json").write_text(_to_json(payload) + "\n")
 
     typer.echo(f"\nWrote {out_dir}/results.json, {cache_path.name}")
+
+
+# --- build-bib ---------------------------------------------------------------
+
+# The command that caches the lookup a build is missing, per source.
+_LOOKUP_COMMAND = {"crossref": "citefinder crossref doi", "openalex": "citefinder doi"}
+
+
+def _report_build(build: Build) -> None:
+    """Print a build's warnings, then every inferred field with its reason."""
+    for warning in build.warnings:
+        typer.echo(f"warning: {warning}", err=True)
+    inferred = build.inferred()
+    flagged = len({entry.doi for entry, _, _ in inferred})
+    typer.echo(
+        f"Inferred: {len(inferred)} field(s) on {flagged} of "
+        f"{len(build.entries)} entries"
+    )
+    width = max((len(entry.key) for entry, _, _ in inferred), default=0)
+    for entry, name, built in inferred:
+        typer.echo(f"  {entry.key:<{width}}  {name:<10}  {built.reason}")
+
+
+@app.command("build-bib")
+def build_bib_cmd(
+    bib_file: Path = typer.Argument(..., help="The `.bib` to write."),
+    dois: Path | None = typer.Option(
+        None,
+        "--dois",
+        help="DOI list, one per line "
+        "(default: <cache-dir>/<bib-dir>[-<bib-stem>]/dois.txt).",
+    ),
+    overrides: Path | None = typer.Option(
+        None,
+        "--overrides",
+        help="Checked corrections, as TOML "
+        "(default: overrides.toml in the same directory, when present).",
+    ),
+    cache_dir: Path | None = BuildCacheDirOption,
+    strict: bool = typer.Option(
+        False,
+        "--strict",
+        help="Fail, and write nothing, when a field is inferred or the build "
+        "has a warning.",
+    ),
+) -> None:
+    """Build a `.bib` from cached Crossref and OpenAlex records.
+
+    Reads the DOI list and the shared caches, with no network: a DOI whose
+    lookup is not cached is an error that names the command to run. Crossref's
+    fields are used where it has the DOI, OpenAlex's where it does not or
+    lacks a field. Writes the bib, and `provenance.jsonl` in the bib's
+    directory under the cache root: one line per entry saying where each field
+    came from and whether it was copied, normalized, inferred, or overridden.
+
+    Ends with every inferred field. Correct one in `overrides.toml` and it is
+    labeled `override` on the next build.
+    """
+    side = _bib_dir(bib_file, cache_dir)
+    root = _verify_root(cache_dir)
+    dois_path = dois if dois is not None else side / "dois.txt"
+    if not dois_path.is_file():
+        typer.echo(
+            f"Error: no DOI list at {dois_path} (one DOI per line; --dois names "
+            "another file)",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    listed = read_dois(dois_path.read_text(encoding="utf-8"))
+    if not listed:
+        typer.echo(f"Error: no DOIs in {dois_path}", err=True)
+        raise typer.Exit(code=1)
+
+    overrides_path = overrides if overrides is not None else side / "overrides.toml"
+    if overrides is not None:
+        _require_file(overrides_path, "--overrides ", code=2)
+    corrections: list[Override] = []
+    if overrides_path.is_file():
+        with _report_errors(
+            OSError, tomllib.TOMLDecodeError, ValueError, prefix=f"{overrides_path}: "
+        ):
+            corrections = load_overrides(overrides_path)
+
+    lookups = {}
+    for source in SOURCES:
+        path = resolve_cache_path(source, root)
+        rows = read_records(path) if path.is_file() else []
+        lookups[source] = cached_lookups(rows, source)
+    with _report_errors(ValueError):
+        build = build_bib(listed, lookups["crossref"], lookups["openalex"], corrections)
+
+    if build.missing:
+        typer.echo(
+            f"Error: {len(build.missing)} of {len(listed)} DOIs have no cached "
+            "lookup; nothing written. Look them up, then build again:",
+            err=True,
+        )
+        for doi, source in build.missing:
+            typer.echo(
+                f"  {_LOOKUP_COMMAND[source]} {doi} --cache-dir {root}", err=True
+            )
+        raise typer.Exit(code=1)
+
+    found = {
+        source: sum(
+            1
+            for entry in build.entries
+            if (hit := entry.lookups.get(source)) is not None and hit.record is not None
+        )
+        for source in SOURCES
+    }
+    typer.echo(
+        f"Built {len(build.entries)} entries from {dois_path} "
+        f"(records: crossref {found['crossref']}, openalex {found['openalex']})"
+    )
+    if corrections:
+        typer.echo(f"Overrides: {len(corrections)} from {overrides_path}")
+    _report_build(build)
+
+    if strict and (build.inferred() or build.warnings):
+        typer.echo(
+            f"Error: --strict: {len(build.inferred())} inferred field(s), "
+            f"{len(build.warnings)} warning(s); nothing written",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+
+    bib_file.parent.mkdir(parents=True, exist_ok=True)
+    bib_file.write_text(render_bib(build.entries), encoding="utf-8")
+    side.mkdir(parents=True, exist_ok=True)
+    provenance = side / "provenance.jsonl"
+    provenance.write_text(
+        "".join(
+            json.dumps(provenance_row(entry), ensure_ascii=False) + "\n"
+            for entry in build.entries
+        ),
+        encoding="utf-8",
+    )
+    typer.echo(f"\nWrote {bib_file}, {provenance}")
 
 
 # --- config ------------------------------------------------------------------

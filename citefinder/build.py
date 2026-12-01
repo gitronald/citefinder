@@ -4,6 +4,9 @@
 built field is a `BuiltField`: its value, the record path it came from, and a
 `Label` saying how far to trust it, so a guessed value never looks like a
 copied one.
+
+`build_bib` reads cached lookups only, never the network, so the same DOI
+list, caches, and corrections give the same bib and provenance.
 """
 
 from __future__ import annotations
@@ -11,7 +14,7 @@ from __future__ import annotations
 import html
 import re
 import tomllib
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -22,11 +25,14 @@ from bibtexparser.middlewares.names import (
     split_multiple_persons_names,
 )
 
+from citefinder._base import _doi_path, package_version
 from citefinder.adapters import openalex_doi
 from citefinder.bib import braces_balanced, first_author_surname, normalize_doi
+from citefinder.cache import row_ts
+from citefinder.client import CROSSREF_BASE
 from citefinder.fragments import name_tokens
-from citefinder.models import CrossrefAuthor, CrossrefWork, OpenAlexWork
-from citefinder.openalex import datacite_registrar
+from citefinder.models import CacheRow, CrossrefAuthor, CrossrefWork, OpenAlexWork
+from citefinder.openalex import OPENALEX_BASE, datacite_registrar
 
 
 class Label(StrEnum):
@@ -78,12 +84,32 @@ BIB_FIELDS = (
 PROVENANCE_FIELDS = ("key", "entry_type", *BIB_FIELDS)
 
 
+SOURCES = ("crossref", "openalex")
+
+
+@dataclass
+class CachedLookup:
+    """One cached DOI lookup: its cache key, the record, and when it was fetched.
+
+    `record` is `None` for a cached 404.
+    """
+
+    key: str
+    record: Any
+    ts: float | None
+
+
 @dataclass
 class BuiltEntry:
-    """One bib entry: the DOI it was built for and a `BuiltField` per field."""
+    """One bib entry: the DOI it was built for and a `BuiltField` per field.
+
+    `lookups` holds the cached lookup each source's record came from; a source
+    never looked up is absent.
+    """
 
     doi: str  # the DOI looked up, which the record's own can differ from
     fields: dict[str, BuiltField] = field(default_factory=dict)
+    lookups: dict[str, CachedLookup] = field(default_factory=dict)
 
     def value(self, name: str) -> str | None:
         built = self.fields.get(name)
@@ -130,6 +156,31 @@ def _text(raw: str | None, source: str, path: str) -> BuiltField | None:
     if value == raw:
         return BuiltField(value, Label.COPIED, source, path)
     return BuiltField(value, Label.NORMALIZED, source, path, raw=raw)
+
+
+# An inline tag as deposits write them: `<i>`, `</sub>`, `<scp>`, `<mml:mi>`.
+_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9:-]*(?:\s[^<>]*)?/?>")
+
+
+def _strip_markup(built: BuiltField) -> BuiltField:
+    """`built` without inline tags, flagged: the italics they marked are lost.
+
+    A species name or a subscript may need restoring by hand (`\\textit{...}`),
+    so the field is inferred and names the tags removed.
+    """
+    value = built.value or ""
+    tags = list(dict.fromkeys(_TAG_RE.findall(value)))
+    if not tags:
+        return built
+    opening = [tag for tag in tags if not tag.startswith("</")]
+    return BuiltField(
+        _clean(_TAG_RE.sub("", value)),
+        Label.INFERRED,
+        built.source,
+        built.path,
+        raw=built.raw if built.raw is not None else value,
+        reason=f"markup removed from the title: {', '.join(opening or tags)}",
+    )
 
 
 _CAPS_WORD_RE = re.compile(r"[^\W\d_]{2,}")
@@ -180,6 +231,8 @@ def _restore_title(built: BuiltField, cased: str | None = None) -> BuiltField:
         restored, reason = cased, "title in capitals, case taken from OpenAlex"
     else:
         restored, reason = _restore_case(value), "title in capitals, case restored"
+    if built.reason:
+        reason = f"{built.reason}; {reason}"
     return BuiltField(
         restored,
         Label.INFERRED,
@@ -325,7 +378,7 @@ def _crossref_title(work: CrossrefWork, cased: str | None = None) -> BuiltField 
         built = BuiltField(main, Label.COPIED, "crossref", "title[0]")
     else:
         built = BuiltField(main, Label.NORMALIZED, "crossref", "title[0]", raw=raw)
-    return _restore_title(built, cased)
+    return _restore_title(_strip_markup(built), cased)
 
 
 _NAME_KEYS = ("family", "given", "suffix", "name")
@@ -479,7 +532,7 @@ def _openalex_title(work: OpenAlexWork) -> BuiltField | None:
     built = _text(work.get("title"), "openalex", "title")
     if built is None:
         built = _text(work.get("display_name"), "openalex", "display_name")
-    return _restore_title(built) if built is not None else None
+    return _restore_title(_strip_markup(built)) if built is not None else None
 
 
 # U+2010 and U+2011, which a profile name can carry where the byline has `-`.
@@ -954,3 +1007,177 @@ def render_bib(entries: list[BuiltEntry]) -> str:
     if not entries:
         return ""
     return "\n\n".join(render_entry(entry) for entry in entries) + "\n"
+
+
+# --- the build against a cache ----------------------------------------------
+
+# What a DOI lookup's cache key starts with, per source.
+_LOOKUP_PREFIX = {
+    "crossref": f"{CROSSREF_BASE}/works/",
+    "openalex": f"{OPENALEX_BASE}/works/doi:",
+}
+
+
+def read_dois(text: str) -> list[str]:
+    """The DOIs in a list file: one per line, in order, each once.
+
+    A blank line and a line starting with `#` are skipped. A DOI may be bare,
+    a `https://doi.org/` URL, or `doi:`-prefixed; a repeat, in any case, is
+    dropped.
+    """
+    seen: dict[str, str] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        doi = normalize_doi(line)
+        if doi:
+            seen.setdefault(doi.casefold(), doi)
+    return list(seen.values())
+
+
+def cached_lookups(rows: Iterable[CacheRow], source: str) -> dict[str, CachedLookup]:
+    """The DOI lookups among a cache's rows, by case-folded cache key.
+
+    The latest row for a key wins, as when a `JsonlCache` replays its file.
+    Search pages and other keys are left out: a record is found by the key it
+    was looked up under, never by searching for its DOI, since a record's
+    reference list names other works' DOIs.
+    """
+    prefix = _LOOKUP_PREFIX[source]
+    found: dict[str, CachedLookup] = {}
+    for row in rows:
+        key = row.get("key")
+        if not isinstance(key, str) or not key.startswith(prefix):
+            continue
+        value = row.get("value")
+        # Crossref wraps the work in an envelope; OpenAlex returns it bare.
+        if source == "crossref" and isinstance(value, dict):
+            value = value.get("message")
+        ts = row_ts(row)
+        found[key.casefold()] = CachedLookup(
+            key, value if isinstance(value, dict) else None, ts if ts > 0 else None
+        )
+    return found
+
+
+def _find(
+    lookups: Mapping[str, CachedLookup], source: str, doi: str
+) -> CachedLookup | None:
+    return lookups.get(f"{_LOOKUP_PREFIX[source]}{_doi_path(doi)}".casefold())
+
+
+@dataclass
+class Build:
+    """What `build_bib` made, and what stood in its way."""
+
+    entries: list[BuiltEntry] = field(default_factory=list)
+    missing: list[tuple[str, str]] = field(default_factory=list)
+    """A DOI and the source it was never looked up in. Nothing is built for it."""
+    warnings: list[str] = field(default_factory=list)
+    """Stale and unused overrides, and entries no source has a record for."""
+
+    def inferred(self) -> list[tuple[BuiltEntry, str, BuiltField]]:
+        """Every inferred field across the entries, with its entry and name."""
+        return [
+            (entry, name, built)
+            for entry in self.entries
+            for name, built in entry.inferred()
+        ]
+
+
+def build_bib(
+    dois: Iterable[str],
+    crossref: Mapping[str, CachedLookup],
+    openalex: Mapping[str, CachedLookup],
+    overrides: Iterable[Override] = (),
+) -> Build:
+    """Build an entry per DOI from the cached lookups, then apply `overrides`.
+
+    A DOI needs a cached Crossref lookup, record or 404, so the build knows
+    which source to read; a DataCite DOI (arXiv, Zenodo) is exempt, since
+    Crossref never indexes one. Where Crossref has no record it needs a cached
+    OpenAlex lookup. A DOI short of either lands in `missing`. A DOI both
+    sources answered 404 for is built from its overrides alone, with a
+    warning. Raises `ValueError` as `apply_overrides` and `assign_keys` do.
+    """
+    build = Build()
+    listed = list(dois)
+    corrections: dict[str, list[Override]] = {}
+    for override in overrides:
+        corrections.setdefault(override.doi.casefold(), []).append(override)
+    wanted = {doi.casefold() for doi in listed}
+    for folded, unused in corrections.items():
+        if folded not in wanted:
+            build.warnings.extend(
+                f"{o.doi}: the override of {o.field} names a DOI not in the list"
+                for o in unused
+            )
+    for doi in listed:
+        from_crossref = _find(crossref, "crossref", doi)
+        from_openalex = _find(openalex, "openalex", doi)
+        if from_crossref is None and datacite_registrar(doi) is None:
+            build.missing.append((doi, "crossref"))
+            continue
+        record = from_crossref.record if from_crossref is not None else None
+        if record is None and from_openalex is None:
+            build.missing.append((doi, "openalex"))
+            continue
+        fallback = from_openalex.record if from_openalex is not None else None
+        entry = build_entry(doi, record, fallback)
+        if from_crossref is not None:
+            entry.lookups["crossref"] = from_crossref
+        if from_openalex is not None:
+            entry.lookups["openalex"] = from_openalex
+        if record is None and fallback is None:
+            build.warnings.append(
+                f"{doi}: no record in Crossref or OpenAlex, built from overrides alone"
+            )
+        build.warnings.extend(
+            apply_overrides(entry, corrections.get(doi.casefold(), []))
+        )
+        build.entries.append(entry)
+    assign_keys(build.entries)
+    return build
+
+
+_FIELD_ROW_KEYS = ("value", "label", "source", "path", "raw", "other", "reason")
+
+
+def _field_row(built: BuiltField | None) -> dict[str, Any]:
+    """A field's provenance, every key present; all `None` for a field not built."""
+    if built is None:
+        return dict.fromkeys(_FIELD_ROW_KEYS)
+    return {
+        "value": built.value,
+        "label": built.label.value,
+        "source": built.source,
+        "path": built.path,
+        "raw": built.raw,
+        "other": built.other,
+        "reason": built.reason or None,
+    }
+
+
+def provenance_row(entry: BuiltEntry, version: str | None = None) -> dict[str, Any]:
+    """One provenance line: every field, with `None` for what is unknown.
+
+    Carries no build time, so a rebuild from the same inputs writes the same
+    line: the `citefinder` version, and each lookup's cache key, fetch time,
+    and whether it found a record.
+    """
+    fields = {name: _field_row(entry.fields.get(name)) for name in PROVENANCE_FIELDS}
+    lookups: dict[str, dict[str, Any] | None] = {}
+    for source in SOURCES:
+        hit = entry.lookups.get(source)
+        lookups[source] = (
+            {"key": hit.key, "ts": hit.ts, "found": hit.record is not None}
+            if hit is not None
+            else None
+        )
+    return {
+        "doi": entry.doi,
+        "citefinder": version or package_version(),
+        "lookups": lookups,
+        "fields": fields,
+    }

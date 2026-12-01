@@ -143,6 +143,37 @@ def test_unbalanced_braces_are_dropped_from_a_value() -> None:
     assert title.label == Label.NORMALIZED
 
 
+def test_inline_markup_is_removed_from_a_title_and_flagged() -> None:
+    record = crossref_record()
+    record["title"] = [
+        "Control of an Annual (<i>Examplea  rugosa</i>) with F<sub>1</sub>"
+    ]
+    del record["subtitle"]
+    title = built(record).fields["title"]
+    assert title.value == "Control of an Annual (Examplea rugosa) with F1"
+    assert title.label == Label.INFERRED
+    assert title.raw == record["title"][0]
+    assert title.reason == "markup removed from the title: <i>, <sub>"
+
+
+def test_a_comparison_in_a_title_is_not_taken_for_markup() -> None:
+    record = crossref_record()
+    record["title"] = ["When p &lt; 0.05 and n > 30"]
+    del record["subtitle"]
+    title = built(record).fields["title"]
+    assert (title.value, title.label) == ("When p < 0.05 and n > 30", Label.NORMALIZED)
+
+
+def test_markup_and_capitals_give_both_reasons() -> None:
+    record = openalex_record()
+    record["title"] = "A STUDY OF <i>THINGS</i>"
+    title = built(None, openalex=record).fields["title"]
+    assert title.value == "A Study of Things"
+    assert title.reason == (
+        "markup removed from the title: <i>; title in capitals, case restored"
+    )
+
+
 def test_a_record_without_a_title_builds_no_title() -> None:
     record = crossref_record()
     record["title"] = []
