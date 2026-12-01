@@ -1,10 +1,10 @@
 ---
 id: 23
 slug: build-bib-from-records
-status: active
+status: done
 branch: feature/023-build-bib-from-records
 created: 2026-11-23T15:00:53-08:00
-concluded:
+concluded: 2026-12-01T15:14:38-08:00
 pr: https://github.com/gitronald/citefinder/pull/100
 ---
 
@@ -202,3 +202,34 @@ flagged as inferred.
     - Four small repeats are left: `_crossref_years` runs twice per entry, `_pages` repeats the tail of `_text`, `_openalex_counterparts` is built for every entry, and `build.inferred()` is computed three times in a run.
   - Rejected in verification: an empty `key` override (`parse_overrides` refuses it), and `cached_lookups` holding the whole cache (every command already replays the file).
   - Not verified: the counts in docs/build-bib.md were not re-measured after the tag rule changed, because the collection of 171 lookups they come from was not at hand. If one of its 6 tagged titles has an unclosed tag, the inferred counts there are one too low. On another cache of 224 looked-up titles, no title is treated differently by the old rule and the new, and none carries an unclosed span.
+
+## Retrospective
+
+- **A label is a claim about a rule, and the claim needs its counter-example
+  first.** Tag removal was inferred, then normalized in review, then split at
+  close by whether the title closes the tag. Each move came from one more input
+  the rule got wrong. Writing "what input makes this rule wrong" beside each
+  rule at step 1 would have found `p<n ... n>p` before the label was chosen.
+- **The run on real lookups earned its place, and should leave a trail.** The
+  build from 171 cached lookups in step 4 found what the synthetic cases could
+  not: tagged titles, a preprint DOI answered with the published version's
+  record, a URL-form cache key. But the Log records the counts and not which
+  collection gave them, so the close review changed a rule and could not
+  re-measure it. A measurement should name its input well enough to be run
+  again, without naming a machine's path.
+- **The three open questions were answered by building, in the Log, and stand
+  as answered.** The overrides file is tables per DOI with a required
+  `reason`, an optional `was`, and authors by position; there is no log of
+  override edits; lookups keep their own default root. None is handed to
+  another plan.
+- **Test the correction a person would make most, end to end.** Each override
+  was tested alone, and none rendered the corrected entry and read it as a bib
+  user would. The most common correction for an OpenAlex-only entry, `article`
+  to `inproceedings`, left a `journal` on a proceedings paper until the close
+  review's own sweep; the finders did not see it either.
+- **"Parses back" is an invariant worth a test of its own.** It was checked
+  once, on real data. A name holding the word `and` broke it quietly: the bib
+  parsed, with one more author than the record had. Comparing the count of
+  authors built with the count parsed back would have caught it.
+- **Not built, by decision:** the opt-in marker inside the `.bib`, and the
+  author-profile `full_name` lookup for settling a name split.
