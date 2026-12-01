@@ -10,6 +10,14 @@ from citefinder.adapters import (
 )
 from citefinder.bib import Entry, parse_entries
 from citefinder.books import BookField, BookLookup, BookRecord, book_record
+from citefinder.build import (
+    Build,
+    BuiltEntry,
+    BuiltField,
+    build_bib,
+    build_entry,
+    render_bib,
+)
 from citefinder.cache import (
     JsonlCache,
     LayeredCache,
@@ -68,6 +76,9 @@ __all__ = [
     "BookField",
     "BookLookup",
     "BookRecord",
+    "Build",
+    "BuiltEntry",
+    "BuiltField",
     "CrossrefClient",
     "Entry",
     "FragmentReport",
@@ -84,6 +95,8 @@ __all__ = [
     "Work",
     "bib_to_table",
     "book_record",
+    "build_bib",
+    "build_entry",
     "compute_signals",
     "crossref_to_work",
     "datacite_note",
@@ -99,6 +112,7 @@ __all__ = [
     "parse_entries",
     "read_records",
     "reconstruct_abstract",
+    "render_bib",
     "resolve_cache_path",
     "status_from_signals",
     "summarize_caches",

@@ -59,6 +59,19 @@ def test_doi_commands_report_a_miss_and_exit_one(
         assert "not found: 10.1/missing" in result.output
 
 
+def test_doi_commands_look_up_the_bare_doi_whatever_its_spelling(
+    tmp_path: Path, captured: dict[str, Any]
+) -> None:
+    """A URL or `doi:` form shares the bare DOI's cache entry, as `build-bib` needs."""
+    cache = str(tmp_path / "c.jsonl")
+    for command in (["doi"], ["crossref", "doi"]):
+        for form in ("https://doi.org/10.1/x", "doi:10.1/x", "10.1/x"):
+            result = runner.invoke(app, [*command, form, "--cache", cache])
+            assert result.exit_code == 0, result.output
+            # The stub client echoes the DOI it was asked for.
+            assert json.loads(result.output) == {"id": "10.1/x"}
+
+
 def test_crossref_doi_points_a_datacite_doi_at_openalex(
     tmp_path: Path, captured: dict[str, Any]
 ) -> None:

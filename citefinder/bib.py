@@ -44,6 +44,19 @@ def parse_entries(text: str) -> list[Entry]:
     return entries
 
 
+def braces_balanced(s: str) -> bool:
+    """Whether every `}` in `s` closes an earlier `{` and none stay open."""
+    depth = 0
+    for ch in s:
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0
+
+
 _DOI_PREFIX_RE = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", re.IGNORECASE)
 
 

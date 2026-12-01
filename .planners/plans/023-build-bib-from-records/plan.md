@@ -1,11 +1,11 @@
 ---
 id: 23
 slug: build-bib-from-records
-status: active
+status: done
 branch: feature/023-build-bib-from-records
 created: 2026-11-23T15:00:53-08:00
-concluded:
-pr:
+concluded: 2026-12-01T15:14:38-08:00
+pr: https://github.com/gitronald/citefinder/pull/100
 ---
 
 # Build bib files from cached lookup records
@@ -178,3 +178,58 @@ flagged as inferred.
   - Base: `dev` at `168150a`
   - Worktree: `.worktrees/023-build-bib-from-records`
   - PR: pending
+- **2026-12-01T14:41:32-08:00** — Step 1, the Crossref mapping, in citefinder/build.py with tests/test_build.py. Decisions the spec left open: a Crossref type with one BibTeX counterpart (journal-article, book-chapter, and six more) is labeled normalized, and only a type with none is inferred, since labeling every type mapping inferred would put an inferred field on every entry and make --strict fail always. A year is inferred only when the record's own date fields disagree (published-print against issued), or when only the deposit date has one. A dropped issue label is an inferred field with no value. The key is built from the entry's final author, year, and title, so it follows a corrected year; the first entry keeps a shared key plain and later ones get b, c. braces_balanced moved from bib_table to bib so the builder can use it without importing polars.
+- **2026-12-01T14:41:44-08:00** — PR opened: https://github.com/gitronald/citefinder/pull/100
+- **2026-12-01T14:44:49-08:00** — Step 2, OpenAlex as the per-field fallback. Every field from OpenAlex's type and names is inferred; its year, title, journal, volume, and issue are copied, since nothing is chosen between. An author's name is the byline (raw_author_name), else the profile's display_name with U+2010 and U+2011 made ASCII, split by BibTeX's own name rules; the field's reason names the authors whose names are not two words. Measured on 135 works with a record in both sources (529 authors paired by position): a family name split from the byline disagrees with Crossref's family for 6 authors (1.1%), all compound family names cut short and all among the 198 names of three or more words (3.0%); none of the 331 two-word names disagrees. Splitting the profile name disagrees for 11 (2.1%), so the byline is read first. An inferred Crossref field keeps OpenAlex's value in other. A Crossref title in capitals takes its case from OpenAlex when the two are the same words. The journal of an article with a DataCite prefix and no Crossref record is the repository's name (arXiv, Zenodo), inferred, with OpenAlex's source name in other.
+- **2026-12-01T14:46:28-08:00** — Step 3, the corrections file. The spec's third open question is answered this way, for the review to confirm or change: overrides.toml is an array of tables per DOI, each with field, value, and reason, and reason is required and must be non-empty. An author is addressed by position, as field author.N (from 1, counting the authors as built); author replaces the whole list, and the two together are refused. Any override on the author field labels the whole field override. An empty value drops the field or the author. For a record that changes under an override, the table may carry was, the built value the correction was checked against: when the build no longer gives it, the override still applies and the run reports it as stale. A field may be key or entry_type; a field outside the ten bib fields and those two is refused, so a typo cannot pass silently. The second open question is answered no for now: no log of override edits, since reason is mandatory.
+- **2026-12-01T14:50:37-08:00** — Step 4, the command: citefinder build-bib <bib>, with --dois, --overrides, --cache-dir, and --strict. It takes verify's root, so the DOI list, overrides.toml, and provenance.jsonl sit in the directory verify already names for the bib. The first open question is left as it stands: lookups keep their own default root, and the error for a DOI with no cached lookup prints the lookup command with --cache-dir set to the build's root. Choices the spec left open: a DOI needs a cached Crossref lookup, record or 404, before it is built, so that a DOI Crossref was never asked about is not built from OpenAlex's guesses; a DataCite DOI is exempt. A DOI both sources answered 404 for is built from its overrides alone, with a warning. A stale or unused override is a warning, and --strict fails on warnings as well as inferred fields; a failed --strict run writes nothing. A provenance line carries each lookup's cache key, ts, and whether it found a record, and no build time. Found by building from 171 real cached lookups: 6 titles carried inline tags (i, sub, scp), so a title's tags are now removed and the field is inferred, naming the tags; and 8 lookups of a preprint DOI returned an OpenAlex record carrying the published version's DOI, which the builder's keep-the-DOI-looked-up rule already flags. All 171 built entries parse back with parse_entries.
+- **2026-12-01T14:55:10-08:00** — Step 5, the docs: docs/build-bib.md (the files, the field table with each source's path, the four labels, how often each rule fires, the corrections file, a provenance line), a README section and CLI lines, the changelog, and a build-bib reference plus a sixth core operation in the use-citefinder skill (1.4.0, stub regenerated). The name-split measure is measure_name_splits.py beside this plan; it prints counts only. Counts in the docs are from one build of 171 cached DOI lookups, 135 with a Crossref record: year inferred on 19 (14%), title on 10 (4 in capitals, 6 with tags), entry type on 3; all 36 OpenAlex-only entries carry an inferred author and type, and 26 of them a journal from the DOI prefix; the kept-DOI rule fired on 10 of 171. Running the documented flow on two DOIs found that citefinder doi cached a URL-form DOI under a URL-form key the build does not read, so doi and crossref doi now reduce any spelling to the bare DOI before the lookup, as verify already did (the commit before this one).
+- **2026-12-01T14:56:03-08:00** — Final checks at 9d03a2d, with origin/dev unmoved since the branch started (0 behind): ruff check and format, pyrefly, and 701 tests pass, coverage 98.45% (build.py 99%). The documented flow was run for real on two DOIs in a scratch directory: lookups cached with --cache-dir, then build-bib wrote the bib and provenance.jsonl. Not done, from the spec: the opt-in marker inside the .bib (the spec calls it opt-in at most), and the author-profile full_name idea for settling a name split (the spec marks it not verified). Left open for the review: the three open questions, answered in the entries for steps 3 and 4.
+- **2026-12-01T14:56:05-08:00** — Implemented: 8 commits ahead of `dev`.
+- **2026-12-01T15:00:53-08:00** — Reactivated: back to active after review.
+- **2026-12-01T15:01:39-08:00** — Review round, first item: removing inline tags from a title is labeled normalized, not inferred. It is cleaning with nothing guessed, so it does not belong in the inferred list or fail --strict. The field still keeps the record's title in raw and a reason naming the tags, so italics a tag marked can be restored by an override. A title both tagged and in capitals stays inferred, for the restored case. On the build of 171 cached lookups this takes the inferred count from 140 fields on 67 entries to 134 on 63, and from 31 to 27 of the 135 entries with a Crossref record; the docs' counts are updated.
+- **2026-12-01T15:15:09-08:00** — Close review of PR #100 at 2e416b9, with the code-review skill at medium: two finders and three verifiers, then a sweep by the closing session. 14 findings (3 confirmed, 11 plausible) and 2 candidates rejected in verification. The review is posted on the PR. The check gate was clean before the fixes (701 tests) and after them (716 tests, coverage 98.44%).
+  - Review follow-up, actioned, each with tests:
+    - c70c268: an inline tag is removed from a title only when the title closes it or it closes itself. The rule before took any span between `<` and `>` for a tag, so "When p<n: estimation for n>p" was built as "When pp" and labeled normalized. A span the title never closes is now left in place and the field is inferred, since whether it is markup is the guess.
+    - c0c6696: a field overridden twice is refused across every spelling of a DOI. The check was per table name, so a bare DOI and its doi.org URL could both correct one field and the later won silently.
+    - 059201f: an `entry_type` override takes the container with it, from `journal` to `booktitle` or back, unless an override sets either field. An article corrected to `inproceedings` was written with a `journal` and no `booktitle`. Found by the sweep, not the finders.
+    - 07faa32: a name holding the word `and` is braced, the family name from Crossref and the whole byline from OpenAlex. Unbraced it parsed back as an extra author and moved every later `author.N`.
+    - 245d5e7: the OpenAlex issue check reads the year as built, so the two copies of the year rule cannot drift.
+    - ed5d27e: a DOI list that is not UTF-8 is an `Error:` line with its path, not a traceback; a byte order mark is not part of the first DOI; and the lookup command printed for a missing DOI quotes the DOI and the cache root for the shell.
+  - Conscious no-ops:
+    - A hyphen inside a single page identifier still becomes `--` (`e1234-5` to `e1234--5`). The spec's rule is `-` to `--` in a range, and the string does not say which it is.
+    - The bib and `provenance.jsonl` are each written whole, the bib first, as `verify` writes `results.json`. The atomic writer in `cache.py` is typed for cache rows.
+    - Four small repeats are left: `_crossref_years` runs twice per entry, `_pages` repeats the tail of `_text`, `_openalex_counterparts` is built for every entry, and `build.inferred()` is computed three times in a run.
+  - Rejected in verification: an empty `key` override (`parse_overrides` refuses it), and `cached_lookups` holding the whole cache (every command already replays the file).
+  - Not verified: the counts in docs/build-bib.md were not re-measured after the tag rule changed, because the collection of 171 lookups they come from was not at hand. If one of its 6 tagged titles has an unclosed tag, the inferred counts there are one too low. On another cache of 224 looked-up titles, no title is treated differently by the old rule and the new, and none carries an unclosed span.
+
+## Retrospective
+
+- **A label is a claim about a rule, and the claim needs its counter-example
+  first.** Tag removal was inferred, then normalized in review, then split at
+  close by whether the title closes the tag. Each move came from one more input
+  the rule got wrong. Writing "what input makes this rule wrong" beside each
+  rule at step 1 would have found `p<n ... n>p` before the label was chosen.
+- **The run on real lookups earned its place, and should leave a trail.** The
+  build from 171 cached lookups in step 4 found what the synthetic cases could
+  not: tagged titles, a preprint DOI answered with the published version's
+  record, a URL-form cache key. But the Log records the counts and not which
+  collection gave them, so the close review changed a rule and could not
+  re-measure it. A measurement should name its input well enough to be run
+  again, without naming a machine's path.
+- **The three open questions were answered by building, in the Log, and stand
+  as answered.** The overrides file is tables per DOI with a required
+  `reason`, an optional `was`, and authors by position; there is no log of
+  override edits; lookups keep their own default root. None is handed to
+  another plan.
+- **Test the correction a person would make most, end to end.** Each override
+  was tested alone, and none rendered the corrected entry and read it as a bib
+  user would. The most common correction for an OpenAlex-only entry, `article`
+  to `inproceedings`, left a `journal` on a proceedings paper until the close
+  review's own sweep; the finders did not see it either.
+- **"Parses back" is an invariant worth a test of its own.** It was checked
+  once, on real data. A name holding the word `and` broke it quietly: the bib
+  parsed, with one more author than the record had. Comparing the count of
+  authors built with the count parsed back would have caught it.
+- **Not built, by decision:** the opt-in marker inside the `.bib`, and the
+  author-profile `full_name` lookup for settling a name split.

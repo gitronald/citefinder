@@ -21,12 +21,13 @@ citefinder/
 ├── adapters.py         # crossref_to_work, openalex_to_work, AuthorProfile + openalex_to_author, AuthorWork + openalex_to_author_work (pure JSON adapters)
 ├── verify.py           # Source, Result, verify_entry orchestration
 ├── fragments.py        # author-fragment check: name_tokens/match_names (name gate), Anchor + assess (verdict and evidence), find_fragments (the run against a client), same_name_pairs
+├── build.py            # bib builder: BuiltField/Label (per-field provenance), build_entry (Crossref fields, OpenAlex fallback), overrides, build_bib (the run against cached lookups), render_bib, provenance_row
 ├── bib_table.py        # bib_to_table / table_to_bib (bib <-> wide polars DataFrame)
 ├── host.py             # pkgskills Host declaration: the skill, its reference Docs, render_cli
 ├── prompts/skills/use-citefinder/
 │   ├── SKILL.md        # canonical `use-citefinder` skill body (package data)
 │   └── references/     # docs the body loads with `citefinder doc use-citefinder/<name>`
-└── cli.py              # Typer CLI: doi, search, author, authors-from-cache (--same-names), author-fragments, isbn, verify (--books), bib-to-table, table-to-bib, drift, config, crossref and cache subcommands; skill, doc, install mounted from pkgskills
+└── cli.py              # Typer CLI: doi, search, author, authors-from-cache (--same-names), author-fragments, isbn, verify (--books), build-bib (--strict), bib-to-table, table-to-bib, drift, config, crossref and cache subcommands; skill, doc, install mounted from pkgskills
 ```
 
 The `use-citefinder` skill is packaged with
@@ -66,6 +67,16 @@ plan's Log; change one with a measurement, not by feel. An author search
 costs ten times a works list, and the works pages are trimmed before they are
 cached (`_trim_author_work` in `openalex.py`) because the shared cache is
 replayed into memory on every CLI call.
+
+`build.py` goes from cached records to a `.bib` (plan
+[`023-build-bib-from-records`](.planners/plans/023-build-bib-from-records/plan.md)),
+the reverse of `verify`. It never touches the network: `build_bib` reads
+`CachedLookup`s found by cache key. Every built value is a `BuiltField` with a
+`Label`; a rule that can be wrong must return `Label.INFERRED` with a `reason`
+and the record's own value in `raw`, never a `copied` or `normalized` field.
+[`docs/build-bib.md`](docs/build-bib.md) holds the field table and the
+measured rates; a new rule or a changed one updates both, with a measurement
+(the plan's `measure_name_splits.py` is the one for the OpenAlex name split).
 
 ## Configuration
 
