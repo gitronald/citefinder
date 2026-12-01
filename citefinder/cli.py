@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
 import time
 import tomllib
@@ -1246,7 +1247,8 @@ def build_bib_cmd(
             err=True,
         )
         raise typer.Exit(code=1)
-    listed = read_dois(dois_path.read_text(encoding="utf-8"))
+    with _report_errors(OSError, ValueError, prefix=f"{dois_path}: "):
+        listed = read_dois(dois_path.read_text(encoding="utf-8"))
     if not listed:
         typer.echo(f"Error: no DOIs in {dois_path}", err=True)
         raise typer.Exit(code=1)
@@ -1277,7 +1279,9 @@ def build_bib_cmd(
         )
         for doi, source in build.missing:
             typer.echo(
-                f"  {_LOOKUP_COMMAND[source]} {doi} --cache-dir {root}", err=True
+                f"  {_LOOKUP_COMMAND[source]} {shlex.quote(doi)} "
+                f"--cache-dir {shlex.quote(str(root))}",
+                err=True,
             )
         raise typer.Exit(code=1)
 

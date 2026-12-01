@@ -320,6 +320,33 @@ def test_a_doi_never_looked_up_names_the_command_and_writes_nothing() -> None:
     assert not BIB.exists()
 
 
+def test_the_lookup_command_quotes_a_doi_the_shell_would_split() -> None:
+    doi = "10.5555/(example)41:6<391::aid>3.0.co;2-9"
+    write_inputs(dois=f"{doi}\n", crossref=[])
+    result = runner.invoke(app, ["build-bib", str(BIB)])
+    assert result.exit_code == 1
+    assert f"citefinder crossref doi '{doi}' --cache-dir " in result.output
+
+
+def test_a_doi_list_that_is_not_utf8_is_reported_with_its_path() -> None:
+    write_inputs()
+    path = SIDE / "dois.txt"
+    path.write_bytes(f"{DOI}\n".encode("utf-16"))
+
+    result = runner.invoke(app, ["build-bib", str(BIB)])
+
+    assert result.exit_code == 1
+    assert f"Error: {path.absolute()}: 'utf-8' codec can't decode" in result.output
+    assert not BIB.exists()
+
+
+def test_a_byte_order_mark_is_not_part_of_the_first_doi() -> None:
+    write_inputs(dois=f"\ufeff{DOI}\n")
+    result = runner.invoke(app, ["build-bib", str(BIB)])
+    assert result.exit_code == 0, result.output
+    assert provenance()[0]["doi"] == DOI
+
+
 def test_a_doi_neither_source_has_is_built_from_its_overrides() -> None:
     write_inputs(crossref=[crossref_row(DOI, None)], openalex=[openalex_row(DOI, None)])
     (SIDE / "overrides.toml").write_text(

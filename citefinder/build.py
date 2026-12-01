@@ -1081,10 +1081,11 @@ def read_dois(text: str) -> list[str]:
 
     A blank line and a line starting with `#` are skipped. A DOI may be bare,
     a `https://doi.org/` URL, or `doi:`-prefixed; a repeat, in any case, is
-    dropped.
+    dropped. A byte order mark at the head of the text is not part of the
+    first DOI.
     """
     seen: dict[str, str] = {}
-    for line in text.splitlines():
+    for line in text.removeprefix("\ufeff").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
