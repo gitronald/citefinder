@@ -214,6 +214,38 @@ def test_key_and_entry_type_can_be_overridden() -> None:
     assert render_bib([entry]).startswith("@inproceedings{doe2021things,\n")
 
 
+def test_an_entry_type_override_takes_the_container_with_it() -> None:
+    entry = corrected(
+        Override(DOI, "entry_type", "inproceedings", "a proceedings paper")
+    )
+    assert "journal" not in entry.fields
+    booktitle = entry.fields["booktitle"]
+    # The value is still the record's, so it keeps its own label and path.
+    assert (booktitle.value, booktitle.label, booktitle.path) == (
+        "Journal of Examples & Cases",
+        Label.NORMALIZED,
+        "container-title[0]",
+    )
+    rendered = render_bib([entry])
+    assert "  booktitle = {Journal of Examples & Cases}" in rendered
+    assert "journal" not in rendered
+
+
+def test_a_container_an_override_set_is_left_where_it_is() -> None:
+    entry = corrected(
+        Override(DOI, "entry_type", "inproceedings", "a proceedings paper"),
+        Override(DOI, "journal", "Examples Letters", "as printed"),
+    )
+    assert entry.value("journal") == "Examples Letters"
+    assert "booktitle" not in entry.fields
+
+
+def test_a_corrected_type_with_no_container_keeps_the_field_as_built() -> None:
+    entry = corrected(Override(DOI, "entry_type", "misc", "a data set"))
+    assert entry.value("journal") == "Journal of Examples & Cases"
+    assert "booktitle" not in entry.fields
+
+
 def test_an_author_position_past_the_list_is_refused() -> None:
     entry = build_entry(DOI, crossref_record())
     with pytest.raises(ValueError, match="names author 3, the entry has 2"):

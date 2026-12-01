@@ -94,6 +94,8 @@ reason = "the print issue is dated before the period the article covers"
   `booktitle`, `publisher`, `volume`, `number`, `pages`, `doi`.
 - `author.N` corrects the N-th author (from 1), as `Family, Given`; `author`
   replaces the whole list. Not both for one DOI.
+- Correcting `entry_type` moves the container name between `journal` and
+  `booktitle` with it, unless an override sets either one.
 - `value = ""` drops the field, or that author.
 - `reason` is required and has to stand alone: say what was checked and
   where. The file is outside git, so there is no commit message behind it.

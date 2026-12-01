@@ -915,21 +915,41 @@ def _stale(override: Override, current: str) -> str | None:
     )
 
 
+def _move_container(entry: BuiltEntry, replaced: set[str]) -> None:
+    """Put the container name in the field the entry's corrected type uses.
+
+    The build files a container as `journal` or `booktitle` by the type it
+    gave the entry, so an article corrected to a proceedings paper would keep
+    a `journal`. Neither field is touched when an override set either one, or
+    when the corrected type names no container.
+    """
+    wanted = _CONTAINER_FIELD.get(entry.etype)
+    held = {"journal": "booktitle", "booktitle": "journal"}.get(wanted or "")
+    if wanted is None or held is None or {wanted, held} & replaced:
+        return
+    if held in entry.fields and wanted not in entry.fields:
+        entry.fields[wanted] = entry.fields.pop(held)
+
+
 def apply_overrides(entry: BuiltEntry, overrides: Iterable[Override]) -> list[str]:
     """Apply `overrides` to `entry`, labeling each field they touch `override`.
 
     The caller passes the entry's own overrides. Returns a warning per stale
     one. An `author.N` override marks the whole author field as checked, and
-    positions count the authors as built, before any is dropped. Raises
-    `ValueError` for an `author.N` past the end of the list.
+    positions count the authors as built, before any is dropped. An
+    `entry_type` override takes the container name with it, from `journal` to
+    `booktitle` or back. Raises `ValueError` for an `author.N` past the end of
+    the list.
     """
     warnings: list[str] = []
     positions: list[tuple[int, Override]] = []
+    replaced: set[str] = set()
     for override in overrides:
         at = _AUTHOR_AT_RE.fullmatch(override.field)
         if at:
             positions.append((int(at[1]), override))
             continue
+        replaced.add(override.field)
         current = entry.value(override.field) or ""
         warnings.append(_stale(override, current) or "")
         entry.fields[override.field] = BuiltField(
@@ -939,6 +959,8 @@ def apply_overrides(entry: BuiltEntry, overrides: Iterable[Override]) -> list[st
             raw=current or None,
             reason=override.reason,
         )
+    if "entry_type" in replaced:
+        _move_container(entry, replaced)
     if positions:
         current = entry.value("author") or ""
         names = split_multiple_persons_names(current) if current else []

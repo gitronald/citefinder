@@ -169,6 +169,11 @@ reason = "compound family name, as on the article's first page"
 - `author.N` corrects the N-th author (from 1), in `Family, Given` form.
   `author` replaces the whole list. One DOI cannot carry both. Either one
   labels the whole author field `override`.
+- A field is corrected once per DOI, however the DOI is spelled: a table
+  headed by the bare DOI and one headed by its `https://doi.org/` URL correct
+  the same entry.
+- Correcting `entry_type` moves the container name with it, from `journal` to
+  `booktitle` or back, unless an override sets either field.
 - An empty `value` drops the field, or the author.
 - `reason` is required. The file is not in the project's repository, so a
   correction's history is not in commits and each reason has to stand alone.
