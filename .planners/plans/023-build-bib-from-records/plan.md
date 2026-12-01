@@ -5,7 +5,7 @@ status: active
 branch: feature/023-build-bib-from-records
 created: 2026-11-23T15:00:53-08:00
 concluded:
-pr:
+pr: https://github.com/gitronald/citefinder/pull/100
 ---
 
 # Build bib files from cached lookup records
@@ -179,3 +179,4 @@ flagged as inferred.
   - Worktree: `.worktrees/023-build-bib-from-records`
   - PR: pending
 - **2026-12-01T14:41:32-08:00** — Step 1, the Crossref mapping, in citefinder/build.py with tests/test_build.py. Decisions the spec left open: a Crossref type with one BibTeX counterpart (journal-article, book-chapter, and six more) is labeled normalized, and only a type with none is inferred, since labeling every type mapping inferred would put an inferred field on every entry and make --strict fail always. A year is inferred only when the record's own date fields disagree (published-print against issued), or when only the deposit date has one. A dropped issue label is an inferred field with no value. The key is built from the entry's final author, year, and title, so it follows a corrected year; the first entry keeps a shared key plain and later ones get b, c. braces_balanced moved from bib_table to bib so the builder can use it without importing polars.
+- **2026-12-01T14:41:44-08:00** — PR opened: https://github.com/gitronald/citefinder/pull/100
