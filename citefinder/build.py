@@ -405,6 +405,13 @@ def _crossref_title(work: CrossrefWork, cased: str | None = None) -> BuiltField 
 
 
 _NAME_KEYS = ("family", "given", "suffix", "name")
+# The word that ends one name and starts the next in an author field.
+_AND_RE = re.compile(r"\sand\s", re.IGNORECASE)
+
+
+def _protect(part: str) -> str:
+    """`part` in braces when it holds the word `and`, which would end the name."""
+    return f"{{{part}}}" if _AND_RE.search(part) else part
 
 
 def _crossref_person(author: CrossrefAuthor) -> str | None:
@@ -413,7 +420,7 @@ def _crossref_person(author: CrossrefAuthor) -> str | None:
     given = _clean(author.get("given") or "")
     if family:
         suffix = _clean(author.get("suffix") or "")
-        return ", ".join(part for part in (family, suffix, given) if part)
+        return ", ".join(_protect(part) for part in (family, suffix, given) if part)
     # Braces keep an organisation's name from being split into given and family.
     name = _clean(author.get("name") or "") or given
     return f"{{{name}}}" if name else None
@@ -584,8 +591,11 @@ def split_name(name: str) -> str:
     (`van de Rijt, Arnout`); a string already inverted at a comma keeps its
     split. A compound family name is cut in the wrong place (`Ana Ruiz Moreno`
     gives `Moreno, Ana Ruiz`), which is why a split name is labeled inferred.
-    A name the rules cannot split is braced whole.
+    A name the rules cannot split is braced whole, and so is one that holds
+    the word `and`, which an author field reads as the start of another name.
     """
+    if _AND_RE.search(name):
+        return f"{{{name}}}"
     try:
         parts = parse_single_name_into_parts(name)
     except Exception:  # bibtexparser raises on a name with too many commas

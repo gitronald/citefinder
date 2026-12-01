@@ -3,6 +3,8 @@ records to a bib entry, and the provenance label on every built field."""
 
 from typing import cast
 
+from bibtexparser.middlewares.names import split_multiple_persons_names
+
 from citefinder.bib import parse_entries
 from citefinder.build import (
     BuiltEntry,
@@ -232,6 +234,19 @@ def test_an_organisation_author_is_braced_whole() -> None:
     record = crossref_record()
     record["author"] = [{"name": "Example Working Group"}, {"family": "Doe"}]
     assert built(record).value("author") == "{Example Working Group} and Doe"
+
+
+def test_a_family_name_holding_the_word_and_is_braced() -> None:
+    record = crossref_record()
+    record["author"] = [{"family": "Smith and Jones", "given": "A."}, {"family": "Doe"}]
+    entry = built(record)
+    assert entry.value("author") == "{Smith and Jones}, A. and Doe"
+    # The field parses back as the two authors it was built from.
+    (parsed,) = parse_entries(render_bib([entry]))
+    assert split_multiple_persons_names(parsed.fields["author"]) == [
+        "{Smith and Jones}, A.",
+        "Doe",
+    ]
 
 
 def test_a_suffix_goes_between_family_and_given() -> None:
@@ -494,6 +509,22 @@ def test_a_two_word_name_is_inferred_but_not_singled_out() -> None:
     author = built(None, openalex=record).fields["author"]
     assert (author.value, author.label) == ("Doe, Jane", Label.INFERRED)
     assert "check" not in author.reason
+
+
+def test_a_byline_holding_the_word_and_is_braced_whole_and_named() -> None:
+    record = openalex_record()
+    record["authorships"] = [
+        {"raw_author_name": "Jane Doe and John Roe"},
+        {"raw_author_name": "Ann Poe"},
+    ]
+    author = built(None, openalex=record).fields["author"]
+    # Unbraced, the first name would read as two authors and move the second.
+    assert author.value == "{Jane Doe and John Roe} and Poe, Ann"
+    assert split_multiple_persons_names(author.value or "") == [
+        "{Jane Doe and John Roe}",
+        "Poe, Ann",
+    ]
+    assert author.reason.endswith("check Jane Doe and John Roe")
 
 
 def test_a_long_author_list_names_five_to_check_and_counts_the_rest() -> None:
