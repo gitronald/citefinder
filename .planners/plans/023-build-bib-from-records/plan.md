@@ -1,8 +1,8 @@
 ---
 id: 23
 slug: build-bib-from-records
-status: draft
-branch:
+status: active
+branch: feature/023-build-bib-from-records
 created: 2026-11-23T15:00:53-08:00
 concluded:
 pr:
@@ -170,3 +170,11 @@ flagged as inferred.
    command keep an append-only log of override edits?
 3. **The overrides file's shape.** How an author is addressed (by position, by
    name), and what happens to an override when the record it corrects changes.
+
+## Log
+
+- **2026-12-01T14:33:25-08:00** — Activated.
+  - Branch: `feature/023-build-bib-from-records`
+  - Base: `dev` at `168150a`
+  - Worktree: `.worktrees/023-build-bib-from-records`
+  - PR: pending
