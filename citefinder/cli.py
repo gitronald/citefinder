@@ -93,6 +93,13 @@ from citefinder.orcid import (
     OrcidVerdict,
     verify_orcid,
 )
+from citefinder.person import (
+    DEFAULT_PERSON_CANDIDATES,
+    DEFAULT_RECENT,
+    DEFAULT_ROWS,
+    PersonReport,
+    find_person,
+)
 from citefinder.ror import ROR_CLIENT_MIN_INTERVAL, ROR_MIN_INTERVAL, RorClient
 from citefinder.verify import Result, Source, verify_entry
 from citefinder.wikidata import WIKIDATA_MIN_INTERVAL, WikidataClient
@@ -980,6 +987,125 @@ def orcid_cmd(
     _emit(check.as_dict())
     if check.verdict in FINDINGS or check.verdict is OrcidVerdict.ERROR:
         raise typer.Exit(code=1)
+
+
+def _person_summary(report: PersonReport) -> list[str]:
+    """The stderr lines that sum up a `person` run."""
+    returned = len(report.candidates)
+    read = [c for c in report.candidates if c.works_read is not None]
+    lines = []
+    if report.count is not None and report.count > returned:
+        lines.append(
+            f"OpenAlex matched {report.count} profiles; {returned} returned "
+            "(raise --rows for more)."
+        )
+    skipped = sum(c.institution_match is False for c in report.candidates)
+    if skipped:
+        lines.append(
+            f"{skipped} profile(s) outside {report.institution!r} listed "
+            "without their works."
+        )
+    unread = returned - len(read) - skipped
+    if unread > 0:
+        lines.append(
+            f"{unread} profile(s) past --max-candidates listed without their works."
+        )
+    cut = sum(c.works_cut_short for c in read)
+    if cut:
+        lines.append(
+            f"{cut} candidate(s) have more works than the first page read; "
+            "`works_total` gives the count, and a recent or shared work past "
+            "the page is not found."
+        )
+    lines.append(
+        f"Done: {returned} profile(s), {len(read)} read in full, "
+        f"{report.network_calls} network call(s)."
+    )
+    return lines
+
+
+@app.command("person")
+def person_cmd(
+    name: str = typer.Argument(..., metavar="NAME", help="The person's name."),
+    institution: str | None = typer.Option(
+        None,
+        "--institution",
+        help="Part of an institution name. Profiles whose last known "
+        "institutions contain it are read first; the rest are listed without "
+        "their works.",
+    ),
+    since: int | None = typer.Option(
+        None, "--since", help="List recent works from this year on."
+    ),
+    coauthor_of: list[str] | None = typer.Option(
+        None,
+        "--coauthor-of",
+        help="A person whose works shared with each candidate are listed (repeatable).",
+    ),
+    rows: int = typer.Option(
+        DEFAULT_ROWS,
+        "--rows",
+        min=1,
+        max=200,
+        help="Profiles to ask the name search for. A search costs ten times a "
+        "works list.",
+    ),
+    max_candidates: int = typer.Option(
+        DEFAULT_PERSON_CANDIDATES,
+        "--max-candidates",
+        min=0,
+        help="Most candidates whose profile and works are read, one works list each.",
+    ),
+    recent: int = typer.Option(
+        DEFAULT_RECENT, "--recent", min=0, help="Recent works to list per candidate."
+    ),
+    cache: Path | None = OpenAlexCacheOption,
+    cache_dir: Path | None = CacheDirOption,
+    mailto: str | None = OpenAlexMailtoOption,
+    api_key: str | None = ApiKeyOption,
+    max_retries: int | None = OpenAlexMaxRetriesOption,
+    min_interval: float | None = OpenAlexMinIntervalOption,
+) -> None:
+    """List the OpenAlex author profiles under a name, with what tells them apart.
+
+    Prints JSON: the query, the number of profiles OpenAlex matched, and each
+    candidate with its ORCID, last known institutions, works count, how well
+    its names match NAME (`name_match` over every spelling,
+    `display_name_match` for the preferred one), and whether it matches
+    --institution. For the leading candidates it also gives the profile's
+    topics, the most recent works read (from --since on), and, per
+    --coauthor-of name, the works the two share.
+
+    Works come from the first page of a candidate's works list (200 works);
+    `works_cut_short` marks a profile with more. A summary goes to stderr.
+
+    A report, never an answer: a name search returns namesakes, and choosing
+    one is the reader's call. Everything is cached, so a re-run is free.
+    """
+    client = _openalex_client(
+        cache, cache_dir, mailto, api_key, max_retries, min_interval
+    )
+    try:
+        report = find_person(
+            client,
+            name,
+            institution=institution,
+            since=since,
+            coauthors=coauthor_of or [],
+            rows=rows,
+            max_candidates=max_candidates,
+            recent=recent,
+        )
+    except requests.RequestException as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        typer.echo("Stopped; re-run to resume from the cache.", err=True)
+        raise typer.Exit(code=1) from exc
+    if not report.candidates:
+        typer.echo(f"no OpenAlex profile: {name}", err=True)
+        raise typer.Exit(code=1)
+    _emit(report.as_dict())
+    for line in _person_summary(report):
+        typer.echo(line, err=True)
 
 
 @app.command("ror")
