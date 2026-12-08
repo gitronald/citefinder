@@ -5,7 +5,7 @@ status: active
 branch: feature/024-person-and-organization-lookups
 created: 2026-12-08T10:47:26-08:00
 concluded:
-pr:
+pr: https://github.com/gitronald/citefinder/pull/103
 ---
 
 # Add identifier, person, and organization lookups
@@ -120,3 +120,4 @@ Steps 2 to 5 are independent of each other once step 1 is in.
   - Base: `dev` at `a76df58`
   - Worktree: `.worktrees/024-person-and-organization-lookups`
   - PR: pending
+- **2026-12-08T10:54:39-08:00** — PR opened: https://github.com/gitronald/citefinder/pull/103
