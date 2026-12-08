@@ -52,6 +52,8 @@ ENV_KEYS: dict[str, tuple[str | None, str]] = {
     "ROR_CLIENT_ID": ("ror", "client_id"),
     "ROR_MAX_RETRIES": ("ror", "max_retries"),
     "ROR_MIN_INTERVAL": ("ror", "min_interval"),
+    "WIKIDATA_MAX_RETRIES": ("wikidata", "max_retries"),
+    "WIKIDATA_MIN_INTERVAL": ("wikidata", "min_interval"),
 }
 
 # Keys that identify an account: never read from a committed project config,

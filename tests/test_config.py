@@ -530,7 +530,8 @@ def test_config_reports_the_people_and_organization_sources(
     assert rows["ror.min_interval"] == ("default", "0.2")
     assert rows["orcid.min_interval"] == ("default", "0.25")
     assert rows["orcid.max_retries"] == ("default", "3")
-    for source in ("orcid", "ror"):
+    assert rows["wikidata.min_interval"] == ("default", "0.5")
+    for source in ("orcid", "ror", "wikidata"):
         assert f"{source + ' cache:':<19} {tmp_path / 'c' / source}.jsonl" in out
 
     monkeypatch.delenv("ROR_CLIENT_ID")

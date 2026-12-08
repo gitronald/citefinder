@@ -95,6 +95,7 @@ from citefinder.orcid import (
 )
 from citefinder.ror import ROR_CLIENT_MIN_INTERVAL, ROR_MIN_INTERVAL, RorClient
 from citefinder.verify import Result, Source, verify_entry
+from citefinder.wikidata import WIKIDATA_MIN_INTERVAL, WikidataClient
 
 # Load `.env` from the working directory or a parent; CLI only, never the library.
 load_dotenv(find_dotenv(usecwd=True))
@@ -347,6 +348,9 @@ _ROR_MIN_INTERVAL_DEFAULT = (
 )
 RorMaxRetriesOption, RorMinIntervalOption = _pacing_options(
     "ror", _ROR_MIN_INTERVAL_DEFAULT
+)
+WikidataMaxRetriesOption, WikidataMinIntervalOption = _pacing_options(
+    "wikidata", str(WIKIDATA_MIN_INTERVAL)
 )
 NoLocOption = typer.Option(
     False,
@@ -1039,6 +1043,50 @@ def ror_cmd(
     )
 
 
+@app.command("wikidata")
+def wikidata_cmd(
+    name: str = typer.Argument(
+        ..., metavar="ORGANIZATION", help="An organization name."
+    ),
+    rows: int = typer.Option(
+        5, "--rows", min=1, max=50, help="Search hits to read (at most 50)."
+    ),
+    refresh: bool = typer.Option(
+        False,
+        "--refresh",
+        help="Search and fetch the items again in place of the cached ones.",
+    ),
+    cache: Path | None = typer.Option(
+        None, "--cache", help=_CACHE_HELP.format(source="wikidata")
+    ),
+    cache_dir: Path | None = CacheDirOption,
+    max_retries: int | None = WikidataMaxRetriesOption,
+    min_interval: float | None = WikidataMinIntervalOption,
+) -> None:
+    """Find Wikidata items for an organization name.
+
+    Searches item labels and aliases, then reads each hit's official website
+    (P856), country (P17), and ROR id (P6782). Prints JSON: the `query` and
+    the `candidates` in search rank order, each with its QID, `url`, label,
+    description, `match_type` (`label` or `alias`) and `match_text`,
+    `website`, `countries`, and `ror_id`.
+
+    A label match is not identity: a short name can rank a town above the
+    organization meant, so read the description and country before taking a
+    hit. Exits 1 when nothing matches. At most three requests, each cached.
+    """
+    client = WikidataClient(
+        cache_path=_cache_path("wikidata", cache, cache_dir),
+        **_client_kwargs(max_retries, min_interval),
+    )
+    with _report_errors(requests.RequestException):
+        candidates = client.lookup(name, rows, refresh=refresh)
+    if not candidates:
+        typer.echo(f"no Wikidata match: {name}", err=True)
+        raise typer.Exit(code=1)
+    _emit({"query": name, "candidates": [c.as_dict() for c in candidates]})
+
+
 def _age(seconds: float) -> str:
     """A rough age for a snapshot."""
     if seconds < 0:
@@ -1474,6 +1522,8 @@ _SETTING_DEFAULTS = {
     "ORCID_MAX_RETRIES": str(DEFAULT_MAX_RETRIES),
     "ORCID_MIN_INTERVAL": str(ORCID_MIN_INTERVAL),
     "ROR_MAX_RETRIES": str(DEFAULT_MAX_RETRIES),
+    "WIKIDATA_MAX_RETRIES": str(DEFAULT_MAX_RETRIES),
+    "WIKIDATA_MIN_INTERVAL": str(WIKIDATA_MIN_INTERVAL),
 }
 
 
@@ -1550,7 +1600,16 @@ def config_cmd(cache_dir: Path | None = CacheDirOption) -> None:
         typer.echo(f"{label:<{label_width}}  {source:<7}  {value}")
 
     typer.echo()
-    for name in ("openalex", "crossref", "openlibrary", "loc", "orcid", "ror"):
+    cached_sources = (
+        "openalex",
+        "crossref",
+        "openlibrary",
+        "loc",
+        "orcid",
+        "ror",
+        "wikidata",
+    )
+    for name in cached_sources:
         typer.echo(f"{name + ' cache:':<19} {resolve_cache_path(name, root)}")
     verify_root = _verify_root(cache_dir)
     typer.echo(

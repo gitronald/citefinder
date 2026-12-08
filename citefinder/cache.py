@@ -139,6 +139,7 @@ SOURCE_HOSTS: dict[str, str] = {
     "lx2.loc.gov:210": "loc",
     "pub.orcid.org": "orcid",
     "api.ror.org": "ror",
+    "www.wikidata.org": "wikidata",
 }
 """Request host -> the source that answered it."""
 
