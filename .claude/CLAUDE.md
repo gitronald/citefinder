@@ -23,11 +23,16 @@ citefinder/
 ├── fragments.py        # author-fragment check: name_tokens/match_names (name gate), Anchor + assess (verdict and evidence), find_fragments (the run against a client), same_name_pairs
 ├── build.py            # bib builder: BuiltField/Label (per-field provenance), build_entry (Crossref fields, OpenAlex fallback), overrides, build_bib (the run against cached lookups), render_bib, provenance_row
 ├── bib_table.py        # bib_to_table / table_to_bib (bib <-> wide polars DataFrame)
+├── identifiers.py      # canonical URL forms for person-record links (ORCID, Scholar, LinkedIn, Bluesky, Threads, X, website), valid_orcid, misplaced, unwrap_defended; stdlib only, no package imports
+├── orcid.py            # OrcidClient (public /personal-details, anonymous), record_names, compare_names (family-name verdicts), verify_orcid
+├── person.py           # find_person: OpenAlex profiles under a name, the leading ones read (topics, recent works, shared works)
+├── ror.py              # RorClient (v2 ?affiliation= matcher, optional Client-Id), RorCandidate
+├── wikidata.py         # WikidataClient (wbsearchentities + wbgetentities, per-item cache keys), WikidataCandidate
 ├── host.py             # pkgskills Host declaration: the skill, its reference Docs, render_cli
 ├── prompts/skills/use-citefinder/
 │   ├── SKILL.md        # canonical `use-citefinder` skill body (package data)
 │   └── references/     # docs the body loads with `citefinder doc use-citefinder/<name>`
-└── cli.py              # Typer CLI: doi, search, author, authors-from-cache (--same-names), author-fragments, isbn, verify (--books), build-bib (--strict), bib-to-table, table-to-bib, drift, config, crossref and cache subcommands; skill, doc, install mounted from pkgskills
+└── cli.py              # Typer CLI: doi, search, author, authors-from-cache (--same-names), author-fragments, orcid, person, ror, wikidata, isbn, verify (--books), build-bib (--strict), bib-to-table, table-to-bib, drift, config, crossref and cache subcommands; skill, doc, install mounted from pkgskills
 ```
 
 The `use-citefinder` skill is packaged with
@@ -78,6 +83,20 @@ and the record's own value in `raw`, never a `copied` or `normalized` field.
 measured rates; a new rule or a changed one updates both, with a measurement
 (the plan's `measure_name_splits.py` is the one for the OpenAlex name split).
 
+The person and organization lookups (plan
+[`024-person-and-organization-lookups`](.planners/plans/024-person-and-organization-lookups/plan.md))
+report candidates with evidence and never merge or write a choice back.
+`identifiers.py` returns a value it cannot parse unchanged, never `None`
+(only `n/a`-style tokens become `None`), because a caller may write results
+back over a person's own data; keep it stdlib-only with no package imports.
+`orcid.py` is kept movable: the rest of the package uses its public names
+only. Its name verdicts judge the family name and reuse
+`fragments.match_names`; the rule that an other name on the record can make
+`ok` came from a live run recorded in the plan's Log, so change a rule with
+real records, not by feel. The ORCID, ROR, and Wikidata clients send no
+`mailto`; ROR's `client_id` is a credential like `api_key` (`CREDENTIAL_KEYS`
+in `config.py`).
+
 ## Configuration
 
 The CLI reads two TOML files with the same keys: a committed **project
@@ -107,12 +126,25 @@ min_interval = 1.0
 [loc]                 # Library of Congress SRU gateway (plain HTTP, no TLS)
 max_retries = 3
 min_interval = 1.0
+
+[orcid]               # ORCID public API (plan 024); sends no contact
+max_retries = 3
+min_interval = 0.25
+
+[ror]                 # ROR affiliation matcher
+client_id = "..."     # user config or .env only, like api_key
+max_retries = 3
+min_interval = 6.0    # default: 6.0 anonymous, 0.2 with a client id
+
+[wikidata]
+max_retries = 3
+min_interval = 0.5
 ```
 
 Lookup precedence (CLI), highest first: flag (`--cache`/`--out` beat
 `--cache-dir`; `--api-key`/`--mailto`/`--max-retries`/`--min-interval`) →
 shell env, then project `.env` (`CITEFINDER_CACHE_DIR`, `OPENALEX_API_KEY`,
-`OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `<SOURCE>_MAX_RETRIES`,
+`OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `ROR_CLIENT_ID`, `<SOURCE>_MAX_RETRIES`,
 `<SOURCE>_MIN_INTERVAL`) → project config → user config → default
 (`~/.cache/citefinder/<source>.jsonl` for lookups,
 `data/citefinder/<bib-dir>[-<bib-stem>]/<source>/` under cwd for `verify`).
