@@ -1,0 +1,109 @@
+---
+id: 24
+slug: person-and-organization-lookups
+status: draft
+branch:
+created: 2026-12-08T10:47:26-08:00
+concluded:
+pr:
+---
+
+# Add identifier, person, and organization lookups
+
+## Plan
+
+### Problem
+
+The package looks up works and, since plans 013 and 022, author profiles. Two
+neighboring kinds of lookup are still left to each caller: checking the
+identifiers a person record carries, and resolving an organization name to a
+registry record. A caller that needs them writes its own HTTP calls, its own
+cache, and its own copy of the same string handling, and the copies drift.
+
+This plan adds them here, on the client base and cache the package already
+has (`CachedJsonClient`, `JsonlCache`): identifier normalizing and checking,
+an ORCID record check, a person lookup by name, and ROR and Wikidata lookups
+for organizations.
+
+### Scope
+
+1. **Identifier functions** in a new `citefinder/identifiers.py`. Pure string
+   functions with no network and no imports from the rest of the package, so
+   the module can be read and tested alone.
+   - Canonical URL forms for an ORCID iD, a Google Scholar profile, a
+     LinkedIn profile, a Bluesky handle, a Threads handle, a Twitter/X handle,
+     and a plain website. Input may be a bare iD or handle, a URL with a
+     tracking query, or a URL wrapped by a mail gateway's link rewriting.
+   - `valid_orcid`: the ISO 7064 MOD 11-2 check digit, offline.
+   - `misplaced(kind, value)`: the kind a value belongs to when it is not the
+     one named (a LinkedIn URL given as a website).
+   - `unwrap_defended`: the original URL from a mail gateway's rewritten one.
+2. **ORCID record check.** A client for the public ORCID API's
+   `/v3.0/{iD}/personal-details`, anonymous, cached, and paced like the other
+   sources. `verify_orcid(orcid, name)` returns a verdict and the record's
+   names: `bad-checksum`, `not-found`, `name-mismatch`, `name-partial`,
+   `name-absent` (the record hides its names), `error`, or `ok`. Command:
+   `citefinder orcid <iD> [--name <name>] [--offline]`.
+3. **Person lookup by name.** `citefinder person <name> [--institution
+   <hint>] [--since <year>]` returns the candidate author profiles for a
+   name, each with its ORCID, last known institutions, works count, recent
+   works, and topics, so a reader can tell namesakes apart. `--coauthor-of
+   <name>` (repeatable) adds, per candidate, the works shared with each named
+   person. It is built on `search_authors` and `author_works`, which exist.
+4. **ROR lookup.** A client for the ROR API's affiliation matching.
+   `citefinder ror <organization name>` returns the candidates with ROR id,
+   name, website, country, score, and whether ROR marks one as chosen. An
+   optional client id (environment variable or config) raises the rate limit.
+5. **Wikidata lookup.** A client for entity search and entity fetch.
+   `citefinder wikidata <organization name>` returns candidates with QID,
+   label, description, website (P856), country (P17), and ROR id (P6782).
+6. **Skill, README, and changelog** for the new commands.
+
+### Decisions
+
+- **A value that cannot be parsed is returned unchanged, never as None.** A
+  caller that writes results back over its own data would otherwise blank a
+  value a person typed. Only an explicit not-applicable token (`n/a`, `none`,
+  `-`) becomes None.
+- **The ORCID name check judges the family name.** ORCID records split names
+  in ways the fields do not promise: a whole name under given names, a middle
+  name under family name. A full-name comparison reports mismatches that are
+  not. `name-partial` covers a family-name match where the rest differs.
+- **Name comparison reuses `fragments.match_names`.** One implementation of
+  folding and initials for the package, not a second one.
+- **A label match is not identity.** A Wikidata or ROR candidate whose name
+  equals the query can still be a different organization, so both commands
+  return ranked candidates with the evidence and never a single answer,
+  unless ROR itself marks one as chosen.
+- **Nothing is merged or written.** Every command reports. Choosing between
+  candidates and storing the choice is the caller's work.
+- **No personal address as `mailto`.** The existing contact handling applies
+  to the new clients unchanged, and the ORCID client sends none.
+- **No new dependencies.** `requests` is already one; `identifiers.py` uses
+  the standard library only.
+- **Cache keys carry the source** (`orcid:`, `ror:`, `wikidata:`), as the
+  existing sources do, so the cache maintenance commands cover them without
+  change. Missing records are cached as the other sources cache a 404.
+
+### Order
+
+1. Identifier functions and their tests. Nothing else depends on the network.
+2. ORCID client and command, with recorded responses as fixtures, then one
+   live run over a handful of public iDs before the verdict rules are fixed:
+   name heuristics need real records.
+3. ROR client and command.
+4. Wikidata client and command.
+5. Person lookup command.
+6. Skill, README, and changelog.
+
+Steps 2 to 5 are independent of each other once step 1 is in.
+
+### Out of scope
+
+- Querying Google Scholar. Only the profile URL's form is handled.
+- Scraping profile or staff pages, and fetching photos or biographies.
+- A canonical table of organization names or aliases. That is the caller's
+  data; this plan supplies the lookups that fill it.
+- Deciding that two person records are one person.
+- Works-level changes: `doi`, `search`, `verify`, and the bib commands are
+  untouched.
