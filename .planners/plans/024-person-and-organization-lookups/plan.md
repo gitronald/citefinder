@@ -1,8 +1,8 @@
 ---
 id: 24
 slug: person-and-organization-lookups
-status: draft
-branch:
+status: active
+branch: feature/024-person-and-organization-lookups
 created: 2026-12-08T10:47:26-08:00
 concluded:
 pr:
@@ -112,3 +112,11 @@ Steps 2 to 5 are independent of each other once step 1 is in.
 - Deciding that two person records are one person.
 - Works-level changes: `doi`, `search`, `verify`, and the bib commands are
   untouched.
+
+## Log
+
+- **2026-12-08T10:50:58-08:00** — Activated.
+  - Branch: `feature/024-person-and-organization-lookups`
+  - Base: `dev` at `a76df58`
+  - Worktree: `.worktrees/024-person-and-organization-lookups`
+  - PR: pending
