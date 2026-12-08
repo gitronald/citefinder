@@ -1,4 +1,4 @@
-"""citefinder — Crossref and OpenAlex reference lookups with local JSONL caching."""
+"""citefinder — reference, person, and organization lookups with local JSONL caching."""
 
 from typing import TYPE_CHECKING, Any
 
@@ -40,6 +40,9 @@ from citefinder.openalex import (
     reconstruct_abstract,
 )
 from citefinder.openlibrary import OpenLibraryClient, normalize_isbn
+from citefinder.orcid import OrcidCheck, OrcidClient, OrcidVerdict, verify_orcid
+from citefinder.person import PersonReport, find_person
+from citefinder.ror import RorCandidate, RorClient
 from citefinder.signals import (
     BibCitation,
     Status,
@@ -48,6 +51,7 @@ from citefinder.signals import (
     status_from_signals,
 )
 from citefinder.verify import Result, Source, verify_entry
+from citefinder.wikidata import WikidataCandidate, WikidataClient
 
 if TYPE_CHECKING:
     # For type checkers only; at runtime these resolve through `__getattr__`.
@@ -88,10 +92,18 @@ __all__ = [
     "MergeStats",
     "OpenAlexClient",
     "OpenLibraryClient",
+    "OrcidCheck",
+    "OrcidClient",
+    "OrcidVerdict",
+    "PersonReport",
     "Result",
+    "RorCandidate",
+    "RorClient",
     "Source",
     "SourceStats",
     "Status",
+    "WikidataCandidate",
+    "WikidataClient",
     "Work",
     "bib_to_table",
     "book_record",
@@ -102,6 +114,7 @@ __all__ = [
     "datacite_note",
     "datacite_registrar",
     "find_fragments",
+    "find_person",
     "is_arxiv_doi",
     "marc_book",
     "merge_caches",
@@ -118,5 +131,6 @@ __all__ = [
     "summarize_caches",
     "table_to_bib",
     "verify_entry",
+    "verify_orcid",
     "write_records",
 ]
