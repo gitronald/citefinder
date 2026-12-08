@@ -1,7 +1,7 @@
 ---
 id: 24
 slug: person-and-organization-lookups
-status: active
+status: implemented
 branch: feature/024-person-and-organization-lookups
 created: 2026-12-08T10:47:26-08:00
 concluded:
@@ -127,3 +127,4 @@ Steps 2 to 5 are independent of each other once step 1 is in.
 - **2026-12-08T11:07:15-08:00** — Step 5 (person): one live run of find_person with no mailto and no API key, paced at 1s, cached in a scratch file outside the repo: the name on ORCID's example record, five search rows, one candidate read; three requests (one author search, one profile lookup, one works list), 11 of the anonymous daily 1000 credits used. Two profiles came back, both carrying the example iD. The first, ranked higher, lists another person's name as its preferred spelling with the example name among its alternatives, about 80 last known institutions, and 263 works (the first page of 200 read); the second is the example person at one institution. That added display_name_match beside name_match: a profile whose preferred name does not match while another spelling does is often one that has absorbed other people's works. Topics come from the profile lookup (free on OpenAlex), since the name search and the trimmed works pages carry none. Works are the first works-list page, so works_total and works_cut_short say when a recent or shared work may lie past it.
 - **2026-12-08T11:10:01-08:00** — Step 6: the use-citefinder skill (1.5.0) covers the four commands as a seventh core operation, with how to read each report; its description was shortened to stay under the 1024-character limit pkgskills enforces, and the local stub was regenerated with install --local. README gains a People and organizations section, the CLI lines, the new config sections and env names, and the pacing defaults; the changelog's Unreleased section lists each addition; the repo's Claude guide lists the new modules and their conventions.
 - **2026-12-08T11:10:28-08:00** — Final checks at dc0f5f0 (dev already merged in, nothing to merge): ruff check and ruff format --check clean, pyrefly 0 errors, pytest 958 passed with 98.69% coverage (floor 97%); the five new modules are at 100%. Unit tests use recorded or synthetic responses and make no request. Cache keys stay request URLs, as the other sources' are, and carry the source by host (pub.orcid.org, api.ror.org, www.wikidata.org added to SOURCE_HOSTS), so cache stats, merge, and compact route the new rows without further change.
+- **2026-12-08T11:10:34-08:00** — Implemented: 9 commits ahead of `dev`.

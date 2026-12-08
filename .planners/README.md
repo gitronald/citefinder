@@ -2,7 +2,7 @@
 
 | # | Plan | Status | Concluded | PR |
 |---|---|---|---|---|
-| 024 | [Add identifier, person, and organization lookups](plans/024-person-and-organization-lookups/plan.md) | active | — | [#103](https://github.com/gitronald/citefinder/pull/103) |
+| 024 | [Add identifier, person, and organization lookups](plans/024-person-and-organization-lookups/plan.md) | implemented | — | [#103](https://github.com/gitronald/citefinder/pull/103) |
 | 023 | [Build bib files from cached lookup records](plans/023-build-bib-from-records/plan.md) | done | 2026-12-01 15:14 PT | [#100](https://github.com/gitronald/citefinder/pull/100) |
 | 022 | [Find and assess fragmented OpenAlex author profiles](plans/022-author-fragment-detection/plan.md) | done | 2026-11-19 22:14 PT | [#97](https://github.com/gitronald/citefinder/pull/97) |
 | 013 | [Fetch and cache OpenAlex author profiles](plans/013-openalex-author-profiles/plan.md) | done | 2026-11-19 14:39 PT | [#96](https://github.com/gitronald/citefinder/pull/96) |
