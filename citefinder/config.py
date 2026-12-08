@@ -49,7 +49,14 @@ ENV_KEYS: dict[str, tuple[str | None, str]] = {
     "LOC_MIN_INTERVAL": ("loc", "min_interval"),
     "ORCID_MAX_RETRIES": ("orcid", "max_retries"),
     "ORCID_MIN_INTERVAL": ("orcid", "min_interval"),
+    "ROR_CLIENT_ID": ("ror", "client_id"),
+    "ROR_MAX_RETRIES": ("ror", "max_retries"),
+    "ROR_MIN_INTERVAL": ("ror", "min_interval"),
 }
+
+# Keys that identify an account: never read from a committed project config,
+# never printed.
+CREDENTIAL_KEYS = frozenset({"api_key", "client_id"})
 
 # Sections a config file may carry; each must be a table.
 SECTIONS: tuple[str, ...] = tuple(

@@ -60,6 +60,7 @@ from citefinder.client import (
     is_polite,
 )
 from citefinder.config import (
+    CREDENTIAL_KEYS,
     ENV_KEYS,
     default_cache_dir,
     find_project_config,
@@ -92,6 +93,7 @@ from citefinder.orcid import (
     OrcidVerdict,
     verify_orcid,
 )
+from citefinder.ror import ROR_CLIENT_MIN_INTERVAL, ROR_MIN_INTERVAL, RorClient
 from citefinder.verify import Result, Source, verify_entry
 
 # Load `.env` from the working directory or a parent; CLI only, never the library.
@@ -163,7 +165,7 @@ def _apply_config(path: Path, kind: Literal["project", "user"]) -> None:
         # `max_retries = 0` is a real setting, so don't test truthiness.
         if value is None or value == "":
             continue
-        if kind == "project" and key == "api_key":
+        if kind == "project" and key in CREDENTIAL_KEYS:
             # A project config is committed, so a key in it would leak.
             typer.echo(
                 f"warning: ignoring {section}.{key} in {path}: keep API keys "
@@ -339,6 +341,12 @@ OpenLibraryMailtoOption = typer.Option(
 )
 OrcidMaxRetriesOption, OrcidMinIntervalOption = _pacing_options(
     "orcid", str(ORCID_MIN_INTERVAL)
+)
+_ROR_MIN_INTERVAL_DEFAULT = (
+    f"{ROR_MIN_INTERVAL} anonymous, {ROR_CLIENT_MIN_INTERVAL} with a client id"
+)
+RorMaxRetriesOption, RorMinIntervalOption = _pacing_options(
+    "ror", _ROR_MIN_INTERVAL_DEFAULT
 )
 NoLocOption = typer.Option(
     False,
@@ -970,6 +978,67 @@ def orcid_cmd(
         raise typer.Exit(code=1)
 
 
+@app.command("ror")
+def ror_cmd(
+    name: str = typer.Argument(
+        ...,
+        metavar="ORGANIZATION",
+        help="An organization name, or a whole affiliation string.",
+    ),
+    rows: int = typer.Option(
+        5, "--rows", min=1, help="Candidates to print (ROR returns up to 10)."
+    ),
+    refresh: bool = typer.Option(
+        False, "--refresh", help="Ask ROR again in place of the cached answer."
+    ),
+    cache: Path | None = typer.Option(
+        None, "--cache", help=_CACHE_HELP.format(source="ror")
+    ),
+    cache_dir: Path | None = CacheDirOption,
+    client_id: str | None = typer.Option(
+        None,
+        "--client-id",
+        envvar="ROR_CLIENT_ID",
+        help="ROR client id, which raises the rate limit (also ROR_CLIENT_ID "
+        "env, .env, or the user config).",
+    ),
+    max_retries: int | None = RorMaxRetriesOption,
+    min_interval: float | None = RorMinIntervalOption,
+) -> None:
+    """Match an organization name to ROR records.
+
+    Sends ORGANIZATION to ROR's affiliation matcher, which also parses a
+    whole affiliation ("Dept. of Physics, Example University, City"). Prints
+    JSON: the `query`, the ROR id ROR marked `chosen` (null when it chose
+    none), and the ranked `candidates`, each with its ROR id, name, website,
+    domains, country, `score`, `matching_type`, `chosen`, status, types,
+    aliases, and the Wikidata QID ROR records.
+
+    A name match is not identity: read the evidence before taking a
+    candidate ROR did not choose. Exits 1 when ROR returns no candidate.
+    Anonymous requests are paced at one per six seconds; a client id lifts
+    that.
+    """
+    client = RorClient(
+        cache_path=_cache_path("ror", cache, cache_dir),
+        client_id=client_id,
+        **_client_kwargs(max_retries, min_interval),
+    )
+    with _report_errors(requests.RequestException):
+        candidates = client.match_affiliation(name, refresh=refresh)
+    if not candidates:
+        typer.echo(f"no ROR match: {name}", err=True)
+        raise typer.Exit(code=1)
+    chosen = next((c.ror_id for c in candidates if c.chosen), None)
+    _emit(
+        {
+            "query": name,
+            "chosen": chosen,
+            "candidates": [c.as_dict() for c in candidates[:rows]],
+        }
+    )
+
+
 def _age(seconds: float) -> str:
     """A rough age for a snapshot."""
     if seconds < 0:
@@ -1404,17 +1473,22 @@ _SETTING_DEFAULTS = {
     "LOC_MIN_INTERVAL": str(LOC_MIN_INTERVAL),
     "ORCID_MAX_RETRIES": str(DEFAULT_MAX_RETRIES),
     "ORCID_MIN_INTERVAL": str(ORCID_MIN_INTERVAL),
+    "ROR_MAX_RETRIES": str(DEFAULT_MAX_RETRIES),
 }
 
 
 def _setting_default(env_name: str) -> str:
     """The value a setting takes when nothing sets it.
 
-    Crossref's pacing default follows whether a `mailto` is configured.
+    Crossref's pacing default follows whether a `mailto` is configured, and
+    ROR's whether a client id is.
     """
     if env_name == "CROSSREF_MIN_INTERVAL":
         polite = is_polite(os.environ.get("CROSSREF_MAILTO"))
         return str(CROSSREF_POLITE_MIN_INTERVAL if polite else CROSSREF_MIN_INTERVAL)
+    if env_name == "ROR_MIN_INTERVAL":
+        has_id = bool(os.environ.get("ROR_CLIENT_ID"))
+        return str(ROR_CLIENT_MIN_INTERVAL if has_id else ROR_MIN_INTERVAL)
     return _SETTING_DEFAULTS.get(env_name, "(none)")
 
 
@@ -1465,7 +1539,7 @@ def config_cmd(cache_dir: Path | None = CacheDirOption) -> None:
         raw = os.environ.get(env_name)
         if raw:
             # Never print a credential.
-            value = "(set)" if key == "api_key" else raw
+            value = "(set)" if key in CREDENTIAL_KEYS else raw
             source = _config_sources.get(env_name, "env")
         else:
             value = _setting_default(env_name)
@@ -1476,7 +1550,7 @@ def config_cmd(cache_dir: Path | None = CacheDirOption) -> None:
         typer.echo(f"{label:<{label_width}}  {source:<7}  {value}")
 
     typer.echo()
-    for name in ("openalex", "crossref", "openlibrary", "loc", "orcid"):
+    for name in ("openalex", "crossref", "openlibrary", "loc", "orcid", "ror"):
         typer.echo(f"{name + ' cache:':<19} {resolve_cache_path(name, root)}")
     verify_root = _verify_root(cache_dir)
     typer.echo(
