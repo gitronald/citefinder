@@ -69,6 +69,11 @@ for organizations.
   in ways the fields do not promise: a whole name under given names, a middle
   name under family name. A full-name comparison reports mismatches that are
   not. `name-partial` covers a family-name match where the rest differs.
+- **The ORCID client stays in this package, in a module of its own**
+  (`citefinder/orcid.py`). One endpoint does not carry a separate package.
+  The rest of the package uses its public functions only, so it can move out
+  later, if it grows to cover employments or works, as a file move and a
+  dependency line.
 - **Name comparison reuses `fragments.match_names`.** One implementation of
   folding and initials for the package, not a second one.
 - **A label match is not identity.** A Wikidata or ROR candidate whose name
