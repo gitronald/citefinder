@@ -85,6 +85,13 @@ from citefinder.openalex import (
     datacite_registrar,
 )
 from citefinder.openlibrary import OPENLIBRARY_MIN_INTERVAL, OpenLibraryClient
+from citefinder.orcid import (
+    FINDINGS,
+    ORCID_MIN_INTERVAL,
+    OrcidClient,
+    OrcidVerdict,
+    verify_orcid,
+)
 from citefinder.verify import Result, Source, verify_entry
 
 # Load `.env` from the working directory or a parent; CLI only, never the library.
@@ -329,6 +336,9 @@ OpenLibraryMailtoOption = typer.Option(
     envvar="OPENLIBRARY_MAILTO",
     help="Contact email Open Library asks for, sent in the User-Agent "
     "(also OPENLIBRARY_MAILTO env or config.toml).",
+)
+OrcidMaxRetriesOption, OrcidMinIntervalOption = _pacing_options(
+    "orcid", str(ORCID_MIN_INTERVAL)
 )
 NoLocOption = typer.Option(
     False,
@@ -902,6 +912,64 @@ def author_fragments(
         typer.echo(line, err=True)
 
 
+# --- people and organizations ------------------------------------------------
+
+
+@app.command("orcid")
+def orcid_cmd(
+    orcid_id: str = typer.Argument(
+        ..., metavar="ID", help="ORCID iD, bare or as an orcid.org URL."
+    ),
+    name: str | None = typer.Option(
+        None,
+        "--name",
+        help="The person the iD is given for; the record's names are compared with it.",
+    ),
+    offline: bool = typer.Option(
+        False, "--offline", help="Check the check digit only; make no request."
+    ),
+    refresh: bool = typer.Option(
+        False, "--refresh", help="Fetch the record again in place of the cached one."
+    ),
+    cache: Path | None = typer.Option(
+        None, "--cache", help=_CACHE_HELP.format(source="orcid")
+    ),
+    cache_dir: Path | None = CacheDirOption,
+    max_retries: int | None = OrcidMaxRetriesOption,
+    min_interval: float | None = OrcidMinIntervalOption,
+) -> None:
+    """Check an ORCID iD: its check digit, its record, and the record's names.
+
+    Prints JSON: the iD as given, its `url`, a `verdict`, a `detail`, and the
+    record's public `names` (given, family, credit, and other names). The
+    verdicts:
+
+    - `bad-checksum`: not a well-formed iD, or its check digit disagrees.
+    - `not-found`: ORCID has no record for it.
+    - `name-mismatch`: the record's family name is not the name's.
+    - `name-partial`: the family name matches and the rest differs, or the
+      names only share a word, or an other name on the record matches.
+    - `name-absent`: the record hides its names or shows no family name.
+    - `error`: the request failed; re-run it.
+    - `ok`: the names match (offline: the check digit passes; with no
+      --name: the record exists).
+
+    Exits 1 on `bad-checksum`, `not-found`, `name-mismatch`, and `error`.
+    The request is anonymous and the record is cached; `--offline` makes no
+    request and writes nothing.
+    """
+    client = None
+    if not offline:
+        client = OrcidClient(
+            cache_path=_cache_path("orcid", cache, cache_dir),
+            **_client_kwargs(max_retries, min_interval),
+        )
+    check = verify_orcid(orcid_id, name, client, offline=offline, refresh=refresh)
+    _emit(check.as_dict())
+    if check.verdict in FINDINGS or check.verdict is OrcidVerdict.ERROR:
+        raise typer.Exit(code=1)
+
+
 def _age(seconds: float) -> str:
     """A rough age for a snapshot."""
     if seconds < 0:
@@ -1334,6 +1402,8 @@ _SETTING_DEFAULTS = {
     "OPENLIBRARY_MIN_INTERVAL": str(OPENLIBRARY_MIN_INTERVAL),
     "LOC_MAX_RETRIES": str(DEFAULT_MAX_RETRIES),
     "LOC_MIN_INTERVAL": str(LOC_MIN_INTERVAL),
+    "ORCID_MAX_RETRIES": str(DEFAULT_MAX_RETRIES),
+    "ORCID_MIN_INTERVAL": str(ORCID_MIN_INTERVAL),
 }
 
 
@@ -1406,7 +1476,7 @@ def config_cmd(cache_dir: Path | None = CacheDirOption) -> None:
         typer.echo(f"{label:<{label_width}}  {source:<7}  {value}")
 
     typer.echo()
-    for name in ("openalex", "crossref", "openlibrary", "loc"):
+    for name in ("openalex", "crossref", "openlibrary", "loc", "orcid"):
         typer.echo(f"{name + ' cache:':<19} {resolve_cache_path(name, root)}")
     verify_root = _verify_root(cache_dir)
     typer.echo(

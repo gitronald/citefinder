@@ -47,6 +47,8 @@ ENV_KEYS: dict[str, tuple[str | None, str]] = {
     "OPENLIBRARY_MIN_INTERVAL": ("openlibrary", "min_interval"),
     "LOC_MAX_RETRIES": ("loc", "max_retries"),
     "LOC_MIN_INTERVAL": ("loc", "min_interval"),
+    "ORCID_MAX_RETRIES": ("orcid", "max_retries"),
+    "ORCID_MIN_INTERVAL": ("orcid", "min_interval"),
 }
 
 # Sections a config file may carry; each must be a table.
