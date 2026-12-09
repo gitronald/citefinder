@@ -101,7 +101,7 @@ def test_verify_books_no_fallback(
     args = ["verify", str(bib), "--books", "--no-fallback", "--out", str(tmp_path)]
     result = runner.invoke(app, args)
     assert result.exit_code == 0, result.output
-    assert "fallback_cache" not in captured_books["openlibrary"]
+    assert captured_books["openlibrary"]["fallback_cache"] is None
 
 
 def test_verify_books_out_at_cache_root_does_not_layer_a_file_over_itself(

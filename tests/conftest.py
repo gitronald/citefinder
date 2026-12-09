@@ -13,6 +13,16 @@ from citefinder.client import CrossrefClient
 from citefinder.openalex import OpenAlexClient
 
 
+@pytest.fixture(autouse=True)
+def _sandbox_home(tmp_path: Path, monkeypatch) -> None:
+    """Point `~` at a temporary directory for every test.
+
+    The default cache directory and the shared fallback are under `~/.cache`;
+    no test may read or write the real one.
+    """
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+
 @pytest.fixture
 def mock_response():
     """Factory for fake `requests.Response` objects."""

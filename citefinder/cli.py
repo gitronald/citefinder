@@ -209,13 +209,17 @@ app.add_typer(cache_app, name="cache")
 # Mounts `skill`, `doc`, and `install`.
 register(app, HOST)
 
+_SOURCES: tuple[str, ...] = tuple(sorted(set(SOURCE_HOSTS.values())))
+
 _CACHE_HELP = (
     "JSONL cache path (default: <cache-dir>/{source}.jsonl). Overrides --cache-dir."
 )
 _CACHE_DIR_HELP = (
-    "Directory the {what} derives from: <cache-dir>/{layout} (default {default}). "
+    "Directory the {what} derives from: <cache-dir>/{layout} ({default}). "
     "Also CITEFINDER_CACHE_DIR in the env or `cache_dir` in a config file."
 )
+_LOOKUP_DEFAULT = "default ~/.cache/citefinder"
+_NO_DEFAULT = "required: there is no default"
 OpenAlexCacheOption = typer.Option(
     None, "--cache", help=_CACHE_HELP.format(source="openalex")
 )
@@ -226,7 +230,7 @@ CacheDirOption = typer.Option(
     None,
     "--cache-dir",
     help=_CACHE_DIR_HELP.format(
-        what="cache path", layout="<source>.jsonl", default="~/.cache/citefinder"
+        what="cache path", layout="<source>.jsonl", default=_LOOKUP_DEFAULT
     ),
 )
 VerifyCacheDirOption = typer.Option(
@@ -235,7 +239,7 @@ VerifyCacheDirOption = typer.Option(
     help=_CACHE_DIR_HELP.format(
         what="output dir",
         layout="<bib-dir>[-<bib-stem>]/<source>/",
-        default="data/citefinder under the working directory",
+        default=f"{_NO_DEFAULT}, unless --out is given",
     ),
 )
 BuildCacheDirOption = typer.Option(
@@ -245,7 +249,7 @@ BuildCacheDirOption = typer.Option(
         what="build",
         layout="<source>.jsonl for the records, "
         "<cache-dir>/<bib-dir>[-<bib-stem>]/ for the bib's own files",
-        default="data/citefinder under the working directory",
+        default=_NO_DEFAULT,
     ),
 )
 AuthorsCacheDirOption = typer.Option(
@@ -254,7 +258,7 @@ AuthorsCacheDirOption = typer.Option(
     help=_CACHE_DIR_HELP.format(
         what="shared fallback cache",
         layout="openalex.jsonl",
-        default="data/citefinder under the working directory",
+        default=_LOOKUP_DEFAULT,
     ),
 )
 NoFallbackOption = typer.Option(
@@ -489,15 +493,11 @@ def _book_lookup(
     adds the shared files as read-only fallbacks.
     """
     root = out_dir if out_dir is not None else _cache_dir(cache_dir)
-    shared = _verify_root(cache_dir) if fallback else None
 
     def paths(source: str) -> dict[str, Any]:
         path = resolve_cache_path(source, root)
-        if shared is None:
-            return {"cache_path": path}
-        shared_path = resolve_cache_path(source, shared)
-        coincide = shared_path.resolve() == path.resolve()
-        return {"cache_path": path, "fallback_cache": None if coincide else shared_path}
+        shared = _shared_fallback(source, path, cache_dir, not fallback)
+        return {"cache_path": path, "fallback_cache": shared}
 
     openlibrary = OpenLibraryClient(
         **paths("openlibrary"),
@@ -511,9 +511,27 @@ def _book_lookup(
     return BookLookup(openlibrary, loc)
 
 
-def _verify_root(cache_dir: Path | None) -> Path:
-    """The directory `verify` files its output under (also what `config` prints)."""
-    return _cache_dir(cache_dir) or Path.cwd() / "data" / "citefinder"
+def _bib_root(cache_dir: Path | None, also: str = "") -> Path:
+    """The cache root a bib's own files are kept under, or exit 2 when unset.
+
+    There is no default: a folder under the working directory would be a
+    guess about a project this tool knows nothing of, and would put one bib's
+    files in a different place for each directory the command is run from.
+    `also` names a command's own way round the requirement.
+    """
+    root = _cache_dir(cache_dir)
+    if root is None:
+        typer.echo(
+            "Error: no cache directory is set, so there is nowhere to keep this "
+            "bib's files.\n"
+            "Set one with --cache-dir, CITEFINDER_CACHE_DIR, or `cache_dir` in "
+            f"citefinder.toml or the user config{also}.\n"
+            'A citefinder.toml holding `cache_dir = "data/citefinder"` keeps the '
+            "folder earlier versions used by default.",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    return root
 
 
 def _shared_fallback(
@@ -521,33 +539,36 @@ def _shared_fallback(
 ) -> Path | None:
     """The shared file `cache merge` writes, to read behind a run's `cache_path`.
 
-    `None` when turned off, or when the shared file is `cache_path` itself.
+    `<cache-dir>/<source>.jsonl`, under `~/.cache/citefinder` when no cache
+    directory is set: where single lookups are cached. `None` when turned
+    off, or when the shared file is `cache_path` itself.
     """
     if no_fallback:
         return None
-    shared = resolve_cache_path(source, _verify_root(cache_dir))
+    shared = resolve_cache_path(source, _cache_dir(cache_dir))
     return None if shared.resolve() == cache_path.resolve() else shared
 
 
 _PRIMARY_BIB_STEM = "refs"
 
 
-def _bib_dir(bib_file: Path, cache_dir: Path | None) -> Path:
+def _bib_path(bib_file: Path) -> Path:
+    """`bib_file` made absolute without resolving symlinks, so a linked
+    directory keeps its name."""
+    return Path(os.path.normpath(bib_file.absolute()))
+
+
+def _bib_dir(bib_file: Path, cache_dir: Path | None, also: str = "") -> Path:
     """Where a bib's files live under the cache root: `<root>/<bib-dir>[-<bib-stem>]/`.
 
-    The stem suffix is omitted for `refs.bib`. The path is made absolute
-    first, without resolving symlinks, so a linked directory keeps its name.
+    The stem suffix is omitted for `refs.bib`. Exits when no root is set
+    (`_bib_root`).
     """
-    bib = Path(os.path.normpath(bib_file.absolute()))
+    bib = _bib_path(bib_file)
     name = bib.parent.name
     if bib.stem != _PRIMARY_BIB_STEM:
         name = f"{name}-{bib.stem}"
-    return _verify_root(cache_dir) / name
-
-
-def _verify_out_dir(bib_file: Path, source: str, cache_dir: Path | None) -> Path:
-    """The default `verify` output dir: `<bib's dir under the root>/<source>/`."""
-    return _bib_dir(bib_file, cache_dir) / source
+    return _bib_root(cache_dir, also) / name
 
 
 def _require_file(path: Path, label: str = "", code: int = 1) -> None:
@@ -1412,7 +1433,8 @@ def verify(
     if out is not None:
         out_dir = _anchor_or_exit(out, Path.cwd())
     else:
-        out_dir = _verify_out_dir(bib_file, source, cache_dir)
+        also = ", or name this run's output folder with --out"
+        out_dir = _bib_dir(bib_file, cache_dir, also) / source
     out_dir.mkdir(parents=True, exist_ok=True)
 
     cache_path = resolve_cache_path(source, out_dir)
@@ -1549,7 +1571,7 @@ def build_bib_cmd(
     labeled `override` on the next build.
     """
     side = _bib_dir(bib_file, cache_dir)
-    root = _verify_root(cache_dir)
+    root = _bib_root(cache_dir)
     dois_path = dois if dois is not None else side / "dois.txt"
     if not dois_path.is_file():
         typer.echo(
@@ -1726,28 +1748,18 @@ def config_cmd(cache_dir: Path | None = CacheDirOption) -> None:
         typer.echo(f"{label:<{label_width}}  {source:<7}  {value}")
 
     typer.echo()
-    cached_sources = (
-        "openalex",
-        "crossref",
-        "openlibrary",
-        "loc",
-        "orcid",
-        "ror",
-        "wikidata",
-    )
-    for name in cached_sources:
+    for name in _SOURCES:
         typer.echo(f"{name + ' cache:':<19} {resolve_cache_path(name, root)}")
-    verify_root = _verify_root(cache_dir)
-    typer.echo(
-        f"verify output:   {verify_root / '<bib-dir>[-<bib-stem>]' / '<source>'}/"
-    )
+    if root is None:
+        where = "(none: verify and build-bib need a cache_dir)"
+    else:
+        where = f"{root / '<bib-dir>[-<bib-stem>]'}/"
+    typer.echo(f"{'bib files:':<19} {where}")
 
 
 # --- cache maintenance ------------------------------------------------------
 #
 # Consolidation is always explicit: only `cache merge` merges anything.
-
-_SOURCES: tuple[str, ...] = tuple(sorted(set(SOURCE_HOSTS.values())))
 
 ExtraOption = typer.Option(
     None,

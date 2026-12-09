@@ -22,8 +22,10 @@ BIB = Path("reports") / "background" / "refs.bib"
 
 
 @pytest.fixture(autouse=True)
-def _env(config_env: None) -> None:
-    """Every test here starts from the sandboxed config environment, in `tmp_path`."""
+def _env(config_env: None, monkeypatch) -> None:
+    """Every test here starts from the sandboxed config environment, in
+    `tmp_path`, with `ROOT` as the cache directory."""
+    monkeypatch.setenv("CITEFINDER_CACHE_DIR", str(ROOT))
 
 
 def crossref_row(doi: str, record: Any, ts: float = 100.0) -> CacheRow:
@@ -70,6 +72,21 @@ def provenance() -> list[dict[str, Any]]:
 
 
 # --- the files --------------------------------------------------------------
+
+
+def test_no_cache_directory_is_an_error_that_says_how_to_set_one(
+    monkeypatch,
+) -> None:
+    write_inputs()
+    monkeypatch.delenv("CITEFINDER_CACHE_DIR")
+
+    result = runner.invoke(app, ["build-bib", str(BIB)])
+
+    assert result.exit_code == 2
+    assert "no cache directory is set" in result.output
+    for way in ("--cache-dir", "CITEFINDER_CACHE_DIR", "citefinder.toml"):
+        assert way in result.output
+    assert not BIB.exists()
 
 
 def test_builds_the_bib_and_its_provenance_beside_verifys_output() -> None:

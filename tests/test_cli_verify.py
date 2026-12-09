@@ -8,6 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from citefinder.cli import app
+from citefinder.config import default_cache_dir
 
 runner = CliRunner()
 
@@ -20,17 +21,44 @@ def _env(config_env: None) -> None:
 # --- verify ------------------------------------------------------------------
 
 
-def test_verify_default_output_is_under_cwd(
+def test_verify_without_a_cache_directory_is_an_error(
+    tmp_path: Path, captured, write_bib
+) -> None:
+    """Nothing is written under the working directory on a guess."""
+    bib = write_bib(tmp_path / "paper")
+
+    result = runner.invoke(app, ["verify", str(bib)])
+
+    assert result.exit_code == 2
+    assert "no cache directory is set" in result.output
+    assert "--out" in result.output
+    assert [p.name for p in tmp_path.iterdir() if p.name != "home"] == ["paper"]
+
+
+def test_verify_out_alone_needs_no_cache_directory(
+    tmp_path: Path, captured, write_bib
+) -> None:
+    bib = write_bib(tmp_path / "paper")
+    out = tmp_path / "run"
+
+    result = runner.invoke(app, ["verify", str(bib), "--out", str(out)])
+
+    assert result.exit_code == 0, result.output
+    assert (out / "results.json").is_file()
+    # The shared fallback is then the default lookup cache.
+    assert captured["fallback_cache"] == default_cache_dir() / "openalex.jsonl"
+
+
+def test_verify_files_refs_bib_under_its_directory_name(
     tmp_path: Path, monkeypatch, captured, write_bib
 ) -> None:
     bib = write_bib(tmp_path / "paper")
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CITEFINDER_CACHE_DIR", "caches")
 
     result = runner.invoke(app, ["verify", str(bib)])
 
     assert result.exit_code == 0, result.output
-    # `refs.bib` is filed under its parent directory's name.
-    out = tmp_path / "data" / "citefinder" / "paper" / "openalex"
+    out = tmp_path / "caches" / "paper" / "openalex"
     assert (out / "results.json").is_file()
     assert captured["cache_path"] == out / "openalex.jsonl"
 
@@ -75,10 +103,10 @@ def test_verify_anchors_a_relative_bib_path_before_naming_its_directory(
     write_bib(tmp_path / "paper")
     monkeypatch.chdir(tmp_path / "paper")
 
-    result = runner.invoke(app, ["verify", "refs.bib"])
+    result = runner.invoke(app, ["verify", "refs.bib", "--cache-dir", "caches"])
 
     assert result.exit_code == 0, result.output
-    out = tmp_path / "paper" / "data" / "citefinder" / "paper" / "openalex"
+    out = tmp_path / "paper" / "caches" / "paper" / "openalex"
     assert (out / "results.json").is_file()
     assert captured["cache_path"] == out / "openalex.jsonl"
 
