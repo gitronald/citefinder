@@ -549,6 +549,24 @@ def test_openalex_search_path_through_the_real_source() -> None:
     assert r.matched_doi == "10.1/oa"  # the URL prefix is stripped
 
 
+def test_openalex_search_reads_a_hit_titled_only_under_title() -> None:
+    text = """@article{x,
+      author = {Smith, Jane},
+      title = {A Study of Things},
+      year = {2020}
+    }"""
+    hit: OpenAlexWork = {
+        "doi": "https://doi.org/10.1/oa",
+        "title": "A Study of Things",
+        "publication_year": 2020,
+        "authorships": [{"author": {"display_name": "Jane Smith"}}],
+    }
+    src = Source(name="openalex", client=_FakeOpenAlex([hit]))
+    r = verify_entry(_make_entry(text), src)
+    assert r.status == Status.MATCHED
+    assert r.candidates[0]["title"] == "A Study of Things"
+
+
 # --- @online / @misc skip-source bucket ------------------------------------
 
 

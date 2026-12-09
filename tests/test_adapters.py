@@ -235,3 +235,21 @@ def test_openalex_to_author_work_tolerates_a_bare_record() -> None:
     record: OpenAlexWork = {"title": "Only a title", "primary_location": {}}
     assert openalex_to_author_work(record) == AuthorWork(title="Only a title")
     assert openalex_to_author_work({}) == AuthorWork()
+
+
+def test_openalex_to_work_leaves_an_unparseable_surname_unknown() -> None:
+    # The BibTeX name parser refuses a trailing comma.
+    record: OpenAlexWork = {
+        "display_name": "A Paper",
+        "publication_year": 2020,
+        "authorships": [{"author": {"display_name": "Smith, Jane,"}}],
+    }
+    work = openalex_to_work(record)
+    assert work is not None
+    assert work.first_author_surname is None
+    assert work.title == "A Paper"
+
+
+def test_openalex_to_work_reads_title_when_display_name_is_absent() -> None:
+    work = openalex_to_work({"title": "Only Under Title"})
+    assert work is not None and work.title == "Only Under Title"

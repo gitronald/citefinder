@@ -9,11 +9,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from bibtexparser.middlewares.names import parse_single_name_into_parts
+from bibtexparser.middlewares.names import InvalidNameError
 
-from citefinder.bib import normalize_doi
+from citefinder.bib import normalize_doi, person_surname
 from citefinder.models import CrossrefWork, OpenAlexAuthorProfile, OpenAlexWork
-from citefinder.signals import Work, strip_braces
+from citefinder.signals import Work
 
 # --- Crossref ---------------------------------------------------------------
 
@@ -74,18 +74,27 @@ def crossref_to_work(message: CrossrefWork | None) -> Work | None:
 def _openalex_surname(display_name: str) -> str:
     """Extract a surname from OpenAlex's `display_name` ("Arnout van de Rijt").
 
-    Uses the same von+last parsing as `first_author_surname`.
+    Uses the same von+last parsing as `first_author_surname`. A name the
+    parser refuses (a trailing comma) gives `""`: the surname is then unknown
+    and the other signals still decide, where raising would end the run.
     """
     name = (display_name or "").strip()
     if not name:
         return ""
-    parts = parse_single_name_into_parts(name)
-    return strip_braces(" ".join(parts.von + parts.last)).strip()
+    try:
+        return person_surname(name)
+    except InvalidNameError:
+        return ""
 
 
 def openalex_doi(doi_url: str | None) -> str:
     """Bare DOI from OpenAlex's `https://doi.org/...` form."""
     return normalize_doi(doi_url) if doi_url else ""
+
+
+def openalex_title(work: OpenAlexWork) -> str | None:
+    """A work's title: `display_name`, or `title` on a record without one."""
+    return work.get("display_name") or work.get("title")
 
 
 def openalex_to_work(message: OpenAlexWork | None) -> Work | None:
@@ -108,7 +117,7 @@ def openalex_to_work(message: OpenAlexWork | None) -> Work | None:
         container_names.append(host["display_name"])
     year = message.get("publication_year")
     return Work(
-        title=message.get("display_name") or message.get("title"),
+        title=openalex_title(message),
         year=int(year) if isinstance(year, int) else None,
         first_author_surname=first_author or None,
         container_names=container_names,

@@ -16,6 +16,7 @@ from citefinder.adapters import (
     crossref_full_title,
     crossref_to_work,
     openalex_doi,
+    openalex_title,
     openalex_to_work,
 )
 from citefinder.bib import (
@@ -119,7 +120,7 @@ class Source:
         if self.name == "crossref":
             # Title and subtitle rejoined, as `crossref_to_work` does.
             return crossref_full_title(cast(CrossrefWork, item)) or ""
-        return cast(OpenAlexWork, item).get("display_name") or ""
+        return openalex_title(cast(OpenAlexWork, item)) or ""
 
     def _records(self, cache: JsonlCache | LayeredCache) -> int:
         """Records and cached 404s in `cache`, excluding the quota snapshot."""
@@ -223,6 +224,11 @@ def verify_book(entry: Entry, books: BookLookup, base: Result) -> Result:
     base.similarity = base.signals["title"].get("sim")
     base.status, base.note = status_from_signals(base.signals, doi_resolved=True)
     base.suggestions = compare_book(record, fields)
+    if entry.etype in CONTAINER_BOOK_TYPES:
+        # The comparison ran on the containing book; name its bib field.
+        for suggestion in base.suggestions:
+            if suggestion["field"] == "title":
+                suggestion["field"] = "booktitle"
     where = "Library of Congress" if record.loc_url else "Open Library"
     if not record.confirmed:
         if base.status == Status.MATCHED:
@@ -284,6 +290,14 @@ def verify_entry(
         status=Status.ERROR,
     )
 
+    is_book = books is not None and entry.etype in BOOK_TYPES
+    # A book with an ISBN and no DOI is checked against its catalog record.
+    # This comes before the entry's own names are parsed: the ISBN names the
+    # containing book, so a chapter's `author` has no part in the check.
+    if is_book and not bib_doi and strip_braces(entry.fields.get("isbn", "")):
+        assert books is not None
+        return verify_book(entry, books, base)
+
     # bibtexparser's name parser raises on malformed names (`Smith, Jane,`);
     # report that on the entry instead of aborting the run.
     try:
@@ -291,12 +305,6 @@ def verify_entry(
     except Exception as e:
         base.note = f"could not parse bib fields: {e}"
         return base
-
-    is_book = books is not None and entry.etype in BOOK_TYPES
-    # A book with an ISBN and no DOI is checked against its catalog record.
-    if is_book and not bib_doi and strip_braces(entry.fields.get("isbn", "")):
-        assert books is not None
-        return verify_book(entry, books, base)
 
     result = _verify_against_source(entry, source, citation, title, bib_doi, base)
     # A book with no ISBN keeps its source verdict; Open Library hits are

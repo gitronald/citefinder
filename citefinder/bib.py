@@ -80,7 +80,16 @@ def first_author_surname(author_field: str) -> str:
     persons = split_multiple_persons_names(author_field)
     if not persons:
         return ""
-    parts = parse_single_name_into_parts(persons[0])
+    return person_surname(persons[0])
+
+
+def person_surname(name: str) -> str:
+    """Surname of one person's name: the von and last parts joined.
+
+    Raises the BibTeX name parser's `InvalidNameError` (a `ValueError`) for a
+    name it cannot split, such as one with a trailing comma.
+    """
+    parts = parse_single_name_into_parts(name)
     return strip_braces(" ".join(parts.von + parts.last)).strip()
 
 
