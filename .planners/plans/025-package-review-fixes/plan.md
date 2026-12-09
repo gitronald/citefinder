@@ -1,8 +1,8 @@
 ---
 id: 25
 slug: package-review-fixes
-status: draft
-branch:
+status: active
+branch: feature/025-package-review-fixes
 created: 2026-12-09T12:21:35-08:00
 concluded:
 pr:
@@ -139,3 +139,11 @@ Finding numbers below are `pass.finding` (2.1 is pass 2, finding 1).
 
 - Removing or renaming public names (decision 6).
 - Re-measuring any threshold or source behavior against live APIs.
+
+## Log
+
+- **2026-12-09T12:22:24-08:00** — Activated.
+  - Branch: `feature/025-package-review-fixes`
+  - Base: `dev` at `6d058f5`
+  - Worktree: `.worktrees/025-package-review-fixes`
+  - PR: pending
