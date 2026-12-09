@@ -28,6 +28,7 @@ from pkgskills import register
 from citefinder._base import (
     DEFAULT_MAX_RETRIES,
     DEFAULT_MIN_INTERVAL,
+    package_version,
     validate_knob,
 )
 from citefinder.adapters import AuthorProfile, openalex_to_author
@@ -1699,9 +1700,11 @@ def build_bib_cmd(
     bib_file.write_text(render_bib(build.entries), encoding="utf-8")
     _record_bib_owner(side, bib_file)
     provenance = side / _PROVENANCE_NAME
+    # Resolved once: the installed metadata is read on every call.
+    version = package_version()
     provenance.write_text(
         "".join(
-            json.dumps(provenance_row(entry), ensure_ascii=False) + "\n"
+            json.dumps(provenance_row(entry, version), ensure_ascii=False) + "\n"
             for entry in build.entries
         ),
         encoding="utf-8",

@@ -7,7 +7,9 @@ including the `AuthorProfile` projection of an OpenAlex author record and the
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
 from bibtexparser.middlewares.names import InvalidNameError
 
@@ -18,18 +20,30 @@ from citefinder.signals import Work
 # --- Crossref ---------------------------------------------------------------
 
 
-def _crossref_extract_year(work: CrossrefWork) -> int | None:
-    for k in ("published-print", "published-online", "issued", "created"):
-        block = work.get(k)
-        if not isinstance(block, dict):
+def crossref_years(work: CrossrefWork, keys: Iterable[str]) -> dict[str, int]:
+    """The year each of the date fields `keys` carries, for those that carry one.
+
+    In the order of `keys`, so the first entry is the caller's first choice.
+    """
+    record: dict[str, Any] = dict(work)
+    years: dict[str, int] = {}
+    for key in keys:
+        block = record.get(key)
+        parts: Any = block.get("date-parts") if isinstance(block, dict) else None
+        try:
+            # `[[None]]` on an undated work, `[]` or nothing on a sparse one.
+            years[key] = int(parts[0][0])
+        except (TypeError, ValueError, IndexError, KeyError):
             continue
-        dp = block.get("date-parts") or [[]]
-        if dp and dp[0] and dp[0][0] is not None:
-            try:
-                return int(dp[0][0])
-            except (TypeError, ValueError):
-                pass
-    return None
+    return years
+
+
+# A check against a bib prefers the print year, then the online one.
+_VERIFY_YEAR_KEYS = ("published-print", "published-online", "issued", "created")
+
+
+def _crossref_extract_year(work: CrossrefWork) -> int | None:
+    return next(iter(crossref_years(work, _VERIFY_YEAR_KEYS).values()), None)
 
 
 def crossref_full_title(work: CrossrefWork) -> str | None:

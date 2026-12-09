@@ -14,7 +14,7 @@ from __future__ import annotations
 import html
 import re
 import tomllib
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -26,7 +26,7 @@ from bibtexparser.middlewares.names import (
 )
 
 from citefinder._base import _doi_path, package_version
-from citefinder.adapters import openalex_doi
+from citefinder.adapters import crossref_years, openalex_doi
 from citefinder.bib import braces_balanced, first_author_surname, normalize_doi
 from citefinder.cache import row_ts
 from citefinder.client import CROSSREF_BASE
@@ -173,16 +173,30 @@ def _strip_markup(built: BuiltField) -> BuiltField:
     A span counts as a tag when the title closes it (`<i>...</i>`) or it closes
     itself (`<br/>`). Any other span between `<` and `>` can be the title's own
     words, as in `p<n ... n>p`, so it is left in place and the field is
-    inferred.
+    inferred. One closing tag closes one opening span, the nearest before it:
+    a second `<i>` that nothing closes is left like any other.
     """
     value = built.value or ""
     spans = list(_TAG_RE.finditer(value))
     if not spans:
         return built
-    closed = {span[2].lower() for span in spans if span[1]}
+    # Start offsets of the spans that are tags.
+    tagged: set[int] = set()
+    unclosed: dict[str, list[int]] = {}
+    for span in spans:
+        name = span[2].lower()
+        if span[1]:
+            # A closing tag is markup with or without its opening span.
+            tagged.add(span.start())
+            if unclosed.get(name):
+                tagged.add(unclosed[name].pop())
+        elif span[0].endswith("/>"):
+            tagged.add(span.start())
+        else:
+            unclosed.setdefault(name, []).append(span.start())
 
     def is_tag(span: re.Match[str]) -> bool:
-        return span[2].lower() in closed or span[0].endswith("/>")
+        return span.start() in tagged
 
     tags = list(dict.fromkeys(span[0] for span in spans if is_tag(span)))
     left = list(dict.fromkeys(span[0] for span in spans if not is_tag(span)))
@@ -448,28 +462,12 @@ def _crossref_authors(work: CrossrefWork) -> BuiltField | None:
 _YEAR_KEYS = ("published-print", "issued", "published-online", "published")
 
 
-def _crossref_years(work: CrossrefWork) -> dict[str, int]:
-    """The year each date field carries, for those that carry one."""
-    record: dict[str, Any] = dict(work)
-    years: dict[str, int] = {}
-    for key in (*_YEAR_KEYS, "created"):
-        block = record.get(key)
-        parts: Any = block.get("date-parts") if isinstance(block, dict) else None
-        try:
-            # `[[None]]` on an undated work, `[]` or nothing on a sparse one.
-            years[key] = int(parts[0][0])
-        except (TypeError, ValueError, IndexError, KeyError):
-            continue
-    return years
-
-
-def _crossref_year(work: CrossrefWork) -> BuiltField | None:
-    """The issue's year: `published-print`, else `issued`.
+def _crossref_year(years: dict[str, int]) -> BuiltField | None:
+    """The issue's year, from `crossref_years`: `published-print`, else `issued`.
 
     Inferred when the date fields disagree, and when only the deposit date
     (`created`) carries a year.
     """
-    years = _crossref_years(work)
     chosen = next((key for key in _YEAR_KEYS if key in years), None)
     if chosen is None:
         if "created" not in years:
@@ -504,15 +502,14 @@ def _crossref_fields(
     """Every field a Crossref record gives, keyed by provenance field name."""
     etype = _crossref_type(work)
     containers = [c for c in work.get("container-title") or [] if c]
+    years = crossref_years(work, (*_YEAR_KEYS, "created"))
     candidates: dict[str, BuiltField | None] = {
         "entry_type": etype,
         "author": _crossref_authors(work),
         "title": _crossref_title(work, cased_title),
-        "year": _crossref_year(work),
+        "year": _crossref_year(years),
         "volume": _text(work.get("volume"), "crossref", "volume"),
-        "number": _number(
-            work.get("issue"), "crossref", "issue", set(_crossref_years(work).values())
-        ),
+        "number": _number(work.get("issue"), "crossref", "issue", set(years.values())),
         "pages": _pages(work.get("page"), "crossref", "page"),
         "doi": _doi_field(doi, work.get("DOI"), "crossref", "DOI"),
     }
@@ -670,58 +667,69 @@ def _openalex_pages(work: OpenAlexWork) -> BuiltField | None:
 
 
 def _openalex_fields(
-    doi: str, work: OpenAlexWork, etype: str | None = None
+    doi: str,
+    work: OpenAlexWork,
+    etype: str | None = None,
+    have: Collection[str] = (),
 ) -> dict[str, BuiltField]:
     """Every field an OpenAlex record gives, keyed by provenance field name.
 
     `etype` is the entry type Crossref already settled, which decides where
     the container name goes; without it the type is guessed from OpenAlex's.
+    `have` names the fields already built: those are not built again, which
+    spares splitting an author list Crossref has given.
     """
     own_type = _openalex_type(work)
     biblio = work.get("biblio") or {}
-    year = _openalex_year(work)
-    candidates: dict[str, BuiltField | None] = {
-        "entry_type": own_type,
-        "author": _openalex_authors(work),
-        "title": _openalex_title(work),
-        "year": year,
-        "volume": _text(biblio.get("volume"), "openalex", "biblio.volume"),
-        "number": _number(
-            biblio.get("issue"),
-            "openalex",
-            "biblio.issue",
-            {int(year.value)} if year is not None and year.value else set(),
-        ),
-        "pages": _openalex_pages(work),
-        "doi": _doi_field(doi, work.get("doi"), "openalex", "doi"),
+
+    def number() -> BuiltField | None:
+        year = _openalex_year(work)
+        years = {int(year.value)} if year is not None and year.value else set()
+        return _number(biblio.get("issue"), "openalex", "biblio.issue", years)
+
+    makers: dict[str, Callable[[], BuiltField | None]] = {
+        "entry_type": lambda: own_type,
+        "author": lambda: _openalex_authors(work),
+        "title": lambda: _openalex_title(work),
+        "year": lambda: _openalex_year(work),
+        "volume": lambda: _text(biblio.get("volume"), "openalex", "biblio.volume"),
+        "number": number,
+        "pages": lambda: _openalex_pages(work),
+        "doi": lambda: _doi_field(doi, work.get("doi"), "openalex", "doi"),
     }
     container_field = _CONTAINER_FIELD.get(etype or own_type.value or "")
     if container_field:
-        candidates[container_field] = _text(
+        makers[container_field] = lambda: _text(
             _openalex_container(work),
             "openalex",
             "primary_location.source.display_name",
         )
-    return {name: built for name, built in candidates.items() if built is not None}
+    made = {name: make() for name, make in makers.items() if name not in have}
+    return {name: built for name, built in made.items() if built is not None}
 
 
-def _openalex_counterparts(work: OpenAlexWork) -> dict[str, Any]:
-    """What OpenAlex gave for each field, to set beside a Crossref guess."""
+def _openalex_counterparts(work: OpenAlexWork, names: Iterable[str]) -> dict[str, Any]:
+    """What OpenAlex gave for each field of `names`, to set beside a Crossref
+    guess."""
     biblio = work.get("biblio") or {}
-    container = _openalex_container(work)
-    pages = [biblio.get("first_page"), biblio.get("last_page")]
-    return {
-        "entry_type": work.get("type"),
-        "author": _openalex_names(work) or None,
-        "title": work.get("title") or work.get("display_name"),
-        "year": work.get("publication_year"),
-        "journal": container,
-        "booktitle": container,
-        "volume": biblio.get("volume"),
-        "number": biblio.get("issue"),
-        "pages": pages if any(pages) else None,
-        "doi": work.get("doi"),
+
+    def pages() -> list[Any] | None:
+        both = [biblio.get("first_page"), biblio.get("last_page")]
+        return both if any(both) else None
+
+    readers: dict[str, Callable[[], Any]] = {
+        "entry_type": lambda: work.get("type"),
+        "author": lambda: _openalex_names(work) or None,
+        "title": lambda: work.get("title") or work.get("display_name"),
+        "year": lambda: work.get("publication_year"),
+        "journal": lambda: _openalex_container(work),
+        "booktitle": lambda: _openalex_container(work),
+        "volume": lambda: biblio.get("volume"),
+        "number": lambda: biblio.get("issue"),
+        "pages": pages,
+        "doi": lambda: work.get("doi"),
     }
+    return {name: readers[name]() for name in names if name in readers}
 
 
 # --- keys -------------------------------------------------------------------
@@ -730,6 +738,9 @@ def _openalex_counterparts(work: OpenAlexWork) -> dict[str, Any]:
 _KEY_STOPWORDS = frozenset(
     "a an and are as at by for from in is of on or the to with".split()
 )
+
+
+_KEY_YEAR_RE = re.compile(r"(?<![0-9])[0-9]{4}(?![0-9])")
 
 
 def _ascii(tokens: tuple[str, ...]) -> list[str]:
@@ -752,7 +763,16 @@ def entry_key(author: str | None, year: str | None, title: str | None) -> str:
             family = ""
     words = _ascii(name_tokens(title or ""))
     word = next((w for w in words if w not in _KEY_STOPWORDS), "")
-    return f"{family}{(year or '').strip()}{word}"
+    return f"{family}{_key_year(year or '')}{word}"
+
+
+def _key_year(year: str) -> str:
+    """The part of a `year` value a key can hold: its four-digit year, else
+    its ASCII letters and digits. An override may set `Spring 2020`."""
+    match = _KEY_YEAR_RE.search(year)
+    if match:
+        return match.group()
+    return "".join(c for c in year.lower() if c.isascii() and c.isalnum())
 
 
 def _key_field(entry: BuiltEntry) -> BuiltField:
@@ -1013,15 +1033,17 @@ def build_entry(
         cased = _clean((openalex or {}).get("title") or "") or None
         fields.update(_crossref_fields(doi, crossref, cased))
     if openalex is not None:
-        fallback = _openalex_fields(doi, openalex, entry.value("entry_type"))
-        for name, built in fallback.items():
-            fields.setdefault(name, built)
+        etype = entry.value("entry_type")
+        fields.update(_openalex_fields(doi, openalex, etype, have=set(fields)))
         if crossref is None:
             _journal_from_prefix(entry)
-        others = _openalex_counterparts(openalex)
-        for name, built in fields.items():
-            if built.label == Label.INFERRED and built.source != "openalex":
-                built.other = others.get(name)
+        guessed = [
+            name
+            for name, built in fields.items()
+            if built.label == Label.INFERRED and built.source != "openalex"
+        ]
+        for name, other in _openalex_counterparts(openalex, guessed).items():
+            fields[name].other = other
     fields.setdefault("doi", BuiltField(doi, Label.COPIED, "doi"))
     return entry
 
