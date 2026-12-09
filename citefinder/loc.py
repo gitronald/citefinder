@@ -10,24 +10,13 @@ casing kept as cataloged.
 from __future__ import annotations
 
 import re
-import time
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
 import requests
 
-from citefinder._base import (
-    DEFAULT_BACKOFF_BASE,
-    DEFAULT_MAX_RETRIES,
-    DEFAULT_MAX_WAIT,
-    DEFAULT_TIMEOUT,
-    CachedJsonClient,
-    _default_user_agent,
-)
-from citefinder.cache import JsonlCache, LayeredCache
+from citefinder._base import AgentContactClient
 from citefinder.models import MarcField, MarcRecord
 from citefinder.openlibrary import normalize_isbn
 
@@ -90,10 +79,33 @@ def parse_marcxml(text: str | bytes) -> MarcRecord | None:
     so the XML declaration decides the encoding. Raises `ValueError` when
     `text` is not XML.
     """
+    return _marc_record(_xml_root(text))
+
+
+def _xml_root(text: str | bytes) -> ET.Element:
     try:
-        root = ET.fromstring(text)
+        return ET.fromstring(text)
     except ET.ParseError as e:
         raise ValueError(f"not MARCXML: {e}") from None
+
+
+def sru_diagnostic(root: ET.Element) -> str | None:
+    """The message of the first SRU diagnostic in a response, or `None`.
+
+    The gateway answers a query it cannot run (an unsupported index, a
+    database that is down) with a 200 and a `<diagnostics>` block where the
+    records would be. That is a failure to ask again, not an empty result.
+    """
+    for el in root.iter():
+        if _local(el.tag) != "diagnostic":
+            continue
+        parts = {_local(child.tag): (child.text or "").strip() for child in el}
+        found = [parts[name] for name in ("message", "details") if parts.get(name)]
+        return ": ".join(found) or parts.get("uri") or "no message"
+    return None
+
+
+def _marc_record(root: ET.Element) -> MarcRecord | None:
     record = next((el for el in root.iter() if _is_marc_record(el)), None)
     if record is None:
         return None
@@ -129,14 +141,6 @@ def _sub(field: MarcField, code: str) -> str | None:
         if sub_code == code and value.strip():
             return strip_isbd(value)
     return None
-
-
-def _subs(field: MarcField, code: str) -> list[str]:
-    return [
-        strip_isbd(value)
-        for sub_code, value in field.get("subfields", [])
-        if sub_code == code and value.strip()
-    ]
 
 
 def _isbns(record: MarcRecord) -> list[dict[str, str]]:
@@ -214,46 +218,13 @@ def marc_book(record: MarcRecord) -> dict[str, Any]:
     }
 
 
-class LocClient(CachedJsonClient):
+class LocClient(AgentContactClient):
     """Library of Congress LCCN and ISBN lookups, cached as parsed MARC.
 
     `mailto` goes into the User-Agent only; there is no polite pool.
     """
 
-    def __init__(
-        self,
-        cache: JsonlCache | LayeredCache | None = None,
-        cache_path: str | Path | None = None,
-        mailto: str | None = None,
-        user_agent: str | None = None,
-        timeout: float = DEFAULT_TIMEOUT,
-        max_retries: int = DEFAULT_MAX_RETRIES,
-        backoff_base: float = DEFAULT_BACKOFF_BASE,
-        max_wait: float = DEFAULT_MAX_WAIT,
-        min_interval: float = LOC_MIN_INTERVAL,
-        *,
-        sleep: Callable[[float], None] = time.sleep,
-        monotonic: Callable[[], float] = time.monotonic,
-        clock: Callable[[], float] = time.time,
-        fallback_cache: str | Path | None = None,
-    ) -> None:
-        if user_agent is None:
-            user_agent = _default_user_agent(mailto)
-        super().__init__(
-            cache=cache,
-            cache_path=cache_path,
-            mailto=None,
-            user_agent=user_agent,
-            timeout=timeout,
-            max_retries=max_retries,
-            backoff_base=backoff_base,
-            max_wait=max_wait,
-            min_interval=min_interval,
-            sleep=sleep,
-            monotonic=monotonic,
-            clock=clock,
-            fallback_cache=fallback_cache,
-        )
+    default_min_interval = LOC_MIN_INTERVAL
 
     @staticmethod
     def lccn_url(lccn: str) -> str:
@@ -276,8 +247,13 @@ class LocClient(CachedJsonClient):
         self, response: requests.Response
     ) -> Any:
         # Parse raw bytes: the gateway sends no charset, so `response.text`
-        # would decode as ISO-8859-1. A 200 with no record is cached as a miss.
-        return parse_marcxml(response.content)
+        # would decode as ISO-8859-1. A 200 with no record is cached as a
+        # miss, unless the gateway says it could not run the query.
+        root = _xml_root(response.content)
+        record = _marc_record(root)
+        if record is None and (diagnostic := sru_diagnostic(root)) is not None:
+            raise ValueError(f"Library of Congress SRU diagnostic: {diagnostic}")
+        return record
 
     def lookup_lccn(self, lccn: str) -> MarcRecord | None:
         """The parsed MARC record for `lccn`, or `None` when there is none."""

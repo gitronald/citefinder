@@ -689,6 +689,37 @@ def test_an_entry_with_no_record_still_carries_its_doi() -> None:
     assert (doi.value, doi.label, doi.source) == (DOI, Label.COPIED, "doi")
 
 
+def test_one_closing_tag_closes_one_opening_span() -> None:
+    record = crossref_record()
+    record["title"] = ["A <i>term</i> and <i> remainder"]
+    del record["subtitle"]
+    title = built(record).fields["title"]
+    # The second `<i>` has nothing closing it, so it may be the title's own.
+    assert title.value == "A term and <i> remainder"
+    assert title.label == Label.INFERRED
+    assert title.reason == (
+        "markup removed from the title: <i>; "
+        "<i> left in the title: never closed, so it may not be markup"
+    )
+
+
+def test_nested_and_stray_closing_tags_are_markup() -> None:
+    record = crossref_record()
+    record["title"] = ["On <b><i>x</i></b> and y</sup>"]
+    del record["subtitle"]
+    title = built(record).fields["title"]
+    assert (title.value, title.label) == ("On x and y", Label.NORMALIZED)
+
+
+def test_openalex_authors_are_not_split_when_crossref_gave_them(monkeypatch) -> None:
+    def fail(work: object) -> None:
+        raise AssertionError("OpenAlex author names were split for nothing")
+
+    monkeypatch.setattr("citefinder.build._openalex_authors", fail)
+    entry = build_entry(DOI, crossref_record(), openalex_record())
+    assert entry.fields["author"].source == "crossref"
+
+
 # --- keys -------------------------------------------------------------------
 
 
@@ -707,6 +738,13 @@ def test_key_skips_what_it_cannot_spell_in_ascii() -> None:
     assert entry_key("{Example Group}", None, "事物 Things") == "examplegroupthings"
     assert entry_key(None, "2020", None) == "2020"
     assert entry_key("Doe, Jane,", "2020", "Things") == "2020things"
+
+
+def test_key_takes_only_key_characters_from_the_year() -> None:
+    # An override may set a year that is more than a number.
+    assert entry_key("Doe, Jane", "Spring 2020", "Things") == "doe2020things"
+    assert entry_key("Doe, Jane", " 2020 ", "Things") == "doe2020things"
+    assert entry_key("Doe, Jane", "in press", "Things") == "doeinpressthings"
 
 
 def test_a_shared_key_gets_a_letter_from_the_second_entry_on() -> None:

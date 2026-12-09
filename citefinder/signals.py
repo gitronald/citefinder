@@ -79,8 +79,9 @@ class Work:
 
 # --- pure helpers -----------------------------------------------------------
 
-# Fewer title tokens than this cannot confirm a match ("Influence" scores a
-# perfect Jaccard against any record containing it): `check_title` tops out at
+# Fewer title tokens than this cannot confirm a match (many records are
+# titled "Influence" and nothing else, and each scores a perfect Jaccard
+# against a bib title of that one word): `check_title` tops out at
 # `unknown` and search-path selection refuses to match on title alone.
 MIN_TITLE_TOKENS = 3
 
@@ -169,8 +170,8 @@ def _is_truncation(sa: set[str], sb: set[str]) -> bool:
 
 # --- per-signal checks ------------------------------------------------------
 # Each check returns:
-#   {"verdict": "pass"|"fail"|"unknown", "bib": ..., "crossref": ..., ...}
-# The "crossref" key holds the metadata source's value, whichever source it is.
+#   {"verdict": "pass"|"fail"|"unknown", "bib": ..., "source": ..., ...}
+# "source" holds the metadata source's value, whichever source it is.
 # Status decisions read only the verdicts.
 
 
@@ -179,7 +180,7 @@ def check_title(bib_title: str | None, work_title: str | None) -> dict[str, Any]
         return {
             "verdict": "unknown",
             "bib": bib_title,
-            "crossref": work_title,
+            "source": work_title,
             "sim": None,
         }
     sa = title_tokens(bib_title)
@@ -202,7 +203,7 @@ def check_title(bib_title: str | None, work_title: str | None) -> dict[str, Any]
     out: dict[str, Any] = {
         "verdict": v,
         "bib": bib_title,
-        "crossref": work_title,
+        "source": work_title,
         "sim": round(s, 2),
     }
     if note:
@@ -220,12 +221,12 @@ def check_year(bib_year_raw: str | None, work_year: int | None) -> dict[str, Any
         return {
             "verdict": "unknown",
             "bib": bib_year_str or None,
-            "crossref": work_year,
+            "source": work_year,
         }
     diff = abs(by - work_year)
     # +-1 tolerates preprint-vs-proceedings drift.
     v = "pass" if diff <= 1 else "fail"
-    return {"verdict": v, "bib": str(by), "crossref": str(work_year), "diff": diff}
+    return {"verdict": v, "bib": str(by), "source": str(work_year), "diff": diff}
 
 
 def _surname_tokens(surname: str) -> set[str]:
@@ -243,25 +244,24 @@ def check_author(bib_surname: str | None, work_surname: str | None) -> dict[str,
         return {
             "verdict": "unknown",
             "bib": bib_surname or None,
-            "crossref": work_surname or None,
+            "source": work_surname or None,
         }
     # Token overlap tolerates a compound surname ("Larios Vargas") against its
     # last token ("Vargas").
     bib_tokens = _surname_tokens(bib_surname)
     work_tokens = _surname_tokens(work_surname)
     v = "pass" if (bib_tokens & work_tokens) else "fail"
-    return {"verdict": v, "bib": bib_surname, "crossref": work_surname}
+    return {"verdict": v, "bib": bib_surname, "source": work_surname}
 
 
-def _container_token_match(a: str, b: str, min_prefix: int = 4) -> bool:
-    """Tokens match if equal, or one is a prefix (>= `min_prefix` chars) of the other.
+def _container_token_match(a: str, b: str) -> bool:
+    """Whether one token is a prefix, four characters or longer, of the other.
 
-    Catches abbreviations such as `proc` and `proceedings`.
+    Catches abbreviations such as `proc` and `proceedings`. Equal tokens are
+    paired before this is asked.
     """
-    if a == b:
-        return True
     short, long_ = (a, b) if len(a) <= len(b) else (b, a)
-    return len(short) >= min_prefix and long_.startswith(short)
+    return len(short) >= 4 and long_.startswith(short)
 
 
 def container_similarity(a: str, b: str) -> float:
@@ -293,7 +293,7 @@ def check_container(
         return {
             "verdict": "unknown",
             "bib": bib_container or None,
-            "crossref": candidates[0] if candidates else None,
+            "source": candidates[0] if candidates else None,
         }
     best_sim = 0.0
     best_cand = candidates[0]
@@ -311,7 +311,7 @@ def check_container(
     return {
         "verdict": v,
         "bib": bib_container,
-        "crossref": best_cand,
+        "source": best_cand,
         "sim": round(best_sim, 2),
     }
 
@@ -346,7 +346,7 @@ def status_from_signals(
         parts = []
         for k in fails:
             v = signals[k]
-            parts.append(f"{k} (bib {v.get('bib')!r} vs source {v.get('crossref')!r})")
+            parts.append(f"{k} (bib {v.get('bib')!r} vs source {v.get('source')!r})")
         return "Source disagrees on: " + "; ".join(parts)
 
     if len(fails) >= 2:

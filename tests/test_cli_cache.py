@@ -287,3 +287,56 @@ def test_stats_prints_a_readable_timestamp_or_the_raw_value(tmp_path: Path) -> N
         run("cache", "stats", "--cache-dir", str(tmp_path)).output, "openalex"
     )
     assert reported(out, "newest fetch") == "1e+30"
+
+
+# --- files that are not caches, rows in the wrong file ---------------------------
+
+
+def test_a_provenance_file_is_not_read_as_a_cache(
+    cache_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    provenance = cache_dir / "refs" / "provenance.jsonl"
+    provenance.write_text('{"key": "doe2021", "doi": "10.1/a"}\n' * 3)
+    with caplog.at_level("WARNING", logger="citefinder"):
+        stats = run("cache", "stats", "--cache-dir", str(cache_dir)).output
+        run("cache", "merge", "--cache-dir", str(cache_dir), "--write")
+    assert "files:     3" in stats
+    assert "unreadable" not in caplog.text
+    assert provenance.read_text().count("\n") == 3
+
+
+def test_compact_refuses_a_file_with_no_cache_rows(tmp_path: Path) -> None:
+    provenance = tmp_path / "provenance.jsonl"
+    provenance.write_text('{"doi": "10.1/a", "fields": {}}\n')
+    before = provenance.read_text()
+    result = runner.invoke(app, ["cache", "compact", str(provenance), "--write"])
+    assert result.exit_code == 1
+    assert "no readable cache rows" in result.output
+    assert provenance.read_text() == before
+
+
+def test_compact_of_an_empty_file_is_not_an_error(tmp_path: Path) -> None:
+    empty = tmp_path / "openalex.jsonl"
+    empty.write_text("")
+    run("cache", "compact", str(empty), "--write")
+
+
+def test_merge_empties_a_shared_file_holding_only_another_sources_rows(
+    tmp_path: Path,
+) -> None:
+    crossref = write(
+        tmp_path / "crossref.jsonl", {"key": OPENALEX, "value": {"id": "W1"}, "ts": 1.0}
+    )
+    dry = run("cache", "merge", "--cache-dir", str(tmp_path)).output
+    assert "1 row(s) in crossref.jsonl belong to another source" in section(
+        dry, "crossref"
+    )
+    assert crossref.read_text() != ""
+
+    run("cache", "merge", "--cache-dir", str(tmp_path), "--write")
+    assert crossref.read_text() == ""
+    assert OPENALEX in (tmp_path / "openalex.jsonl").read_text()
+    # Nothing is left to rehome.
+    again = run("cache", "merge", "--cache-dir", str(tmp_path)).output
+    assert "crossref (2 file(s) read)\n  no rows found" in again
+    assert "misrouted" not in again

@@ -5,9 +5,10 @@ search_authors`'s page) and, for the leading candidates, reads the profile
 (its topics) and the first page of its works (`author_works_page`): the
 recent works, and, per named co-author, the works the two share, each marked
 with how firmly the co-author's name matched. A name
-search returns every profile under the name, so the report lists each
-candidate's ORCID, last known institutions, and works count beside how well
-its name matches.
+search returns one page of the profiles under the name (`rows` of them, ten
+by default), namesakes among them, so the report lists each candidate's
+ORCID, last known institutions, and works count beside how well its name
+matches, and the search's own count of profiles.
 
 `institution` is a hint, not a filter on the search: a candidate whose last
 known institutions contain its words (whole words, in order) is read first,
@@ -31,7 +32,13 @@ from citefinder.adapters import (
     openalex_to_author,
     openalex_to_author_work,
 )
-from citefinder.fragments import NameMatch, best_match, name_tokens, profile_names
+from citefinder.fragments import (
+    NameMatch,
+    best_match,
+    best_token_match,
+    name_tokens,
+    profile_names,
+)
 from citefinder.openalex import OpenAlexClient
 
 __all__ = [
@@ -155,21 +162,35 @@ def _recent(
 
 
 def _shared(
-    works: Iterable[AuthorWork], own_id: str | None, coauthor: str
-) -> list[tuple[AuthorWork, NameMatch]]:
-    """Works with an author other than the candidate whose names match
-    `coauthor`, each with the firmest match among those authors."""
-    shared: list[tuple[AuthorWork, NameMatch]] = []
+    works: Iterable[AuthorWork], own_id: str | None, coauthors: Sequence[str]
+) -> dict[str, list[tuple[AuthorWork, NameMatch]]]:
+    """Per name in `coauthors`, the works with an author other than the
+    candidate whose names match it, each with the firmest match among those
+    authors.
+
+    Every name is cut to tokens once: a works page holds up to 200 works, and
+    each byline is set against every name asked for.
+    """
+    queries = {name: [name_tokens(name)] for name in coauthors}
+    shared: dict[str, list[tuple[AuthorWork, NameMatch]]] = {
+        name: [] for name in coauthors
+    }
     for work in works:
-        matches = {
-            best_match(author.names, [coauthor])
+        bylines = [
+            {name_tokens(spelling) for spelling in author.names}
             for author in work.authors
             if author.id != own_id
-        }
-        if "strong" in matches:
-            shared.append((work, "strong"))
-        elif "weak" in matches:
-            shared.append((work, "weak"))
+        ]
+        for name, query in queries.items():
+            best: NameMatch | None = None
+            for spellings in bylines:
+                match = best_token_match(spellings, query)
+                if match == "strong":
+                    best = match
+                    break
+                best = best or match
+            if best is not None:
+                shared[name].append((work, best))
     return shared
 
 
@@ -199,11 +220,8 @@ def _read_candidate(
     newest, candidate.recent_count = _recent(works, since, recent)
     candidate.recent = [_brief(w) for w in newest]
     candidate.shared_works = {
-        name: [
-            {**_brief(work), "match": match}
-            for work, match in _shared(works, candidate.id, name)
-        ]
-        for name in coauthors
+        name: [{**_brief(work), "match": match} for work, match in found]
+        for name, found in _shared(works, candidate.id, coauthors).items()
     }
 
 

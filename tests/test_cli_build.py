@@ -22,8 +22,10 @@ BIB = Path("reports") / "background" / "refs.bib"
 
 
 @pytest.fixture(autouse=True)
-def _env(config_env: None) -> None:
-    """Every test here starts from the sandboxed config environment, in `tmp_path`."""
+def _env(config_env: None, monkeypatch) -> None:
+    """Every test here starts from the sandboxed config environment, in
+    `tmp_path`, with `ROOT` as the cache directory."""
+    monkeypatch.setenv("CITEFINDER_CACHE_DIR", str(ROOT))
 
 
 def crossref_row(doi: str, record: Any, ts: float = 100.0) -> CacheRow:
@@ -72,6 +74,26 @@ def provenance() -> list[dict[str, Any]]:
 # --- the files --------------------------------------------------------------
 
 
+def test_no_cache_directory_is_an_error_that_says_how_to_set_one(
+    monkeypatch,
+) -> None:
+    write_inputs()
+    monkeypatch.delenv("CITEFINDER_CACHE_DIR")
+
+    result = runner.invoke(app, ["build-bib", str(BIB)])
+
+    assert result.exit_code == 2
+    assert "no cache directory is set" in result.output
+    for way in (
+        "--cache-dir",
+        "CITEFINDER_CACHE_DIR",
+        "pyproject.toml",
+        "citefinder.toml",
+    ):
+        assert way in result.output
+    assert not BIB.exists()
+
+
 def test_builds_the_bib_and_its_provenance_beside_verifys_output() -> None:
     write_inputs()
 
@@ -83,7 +105,8 @@ def test_builds_the_bib_and_its_provenance_beside_verifys_output() -> None:
     assert f"Built 1 entries from {Path.cwd() / SIDE / 'dois.txt'}" in result.output
     assert "(records: crossref 1, openalex 1)" in result.output
     assert f"Wrote {BIB}, " in result.output
-    assert sorted(p.name for p in SIDE.iterdir()) == ["dois.txt", "provenance.jsonl"]
+    written = sorted(p.name for p in SIDE.iterdir())
+    assert written == ["dois.txt", "provenance.jsonl"]
 
 
 def test_a_provenance_line_carries_every_field_and_each_lookup() -> None:

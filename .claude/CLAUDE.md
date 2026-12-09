@@ -7,7 +7,7 @@ This file provides guidance to [Claude Code](claude.ai/code).
 ```
 citefinder/
 ├── __init__.py         # public API re-exports
-├── _base.py            # CachedJsonClient base for the HTTP clients
+├── _base.py            # CachedJsonClient base for the HTTP clients + AgentContactClient (contact in the User-Agent: Open Library, LoC)
 ├── cache.py            # JsonlCache (append-only JSONL key-value store), LayeredCache (read-only fallbacks) + merge/inventory/atomic-write maintenance
 ├── client.py           # CrossrefClient
 ├── config.py           # resolve_cache_path + config-file discovery/loading (read by the CLI; never auto-loaded by the library)
@@ -32,12 +32,12 @@ citefinder/
 ├── prompts/skills/use-citefinder/
 │   ├── SKILL.md        # canonical `use-citefinder` skill body (package data)
 │   └── references/     # docs the body loads with `citefinder doc use-citefinder/<name>`
-└── cli.py              # Typer CLI: doi, search, author, authors-from-cache (--same-names), author-fragments, orcid, person, ror, wikidata, isbn, verify (--books), build-bib (--strict), bib-to-table, table-to-bib, drift, config, crossref and cache subcommands; skill, doc, install mounted from pkgskills
+└── cli.py              # Typer CLI: doi, search, author, authors-from-cache (--same-names), author-fragments, orcid, person, ror, wikidata, isbn, ratelimit, verify (--books), build-bib (--strict), bib-to-table, table-to-bib, drift, config, crossref and cache subcommands; skill, doc, install mounted from pkgskills
 ```
 
 The `use-citefinder` skill is packaged with
 [pkgskills](https://pypi.org/project/pkgskills/), declared in `host.py`
-(plan [`019-adopt-pkgskills`](.planners/plans/019-adopt-pkgskills/plan.md)):
+(plan [`019-adopt-pkgskills`](../.planners/plans/019-adopt-pkgskills/plan.md)):
 the body lives only in `citefinder/prompts/skills/use-citefinder/SKILL.md` and
 is printed by `citefinder skill`; each file in `references/` is a declared
 `Doc` printed by `citefinder doc use-citefinder/<name>`. Prompts write
@@ -50,21 +50,21 @@ frontmatter or the stub template itself changes. `citefinder install --check`
 reports stub drift. Bump the body's `metadata.version` when its instructions
 change materially.
 
-The four bib-verification modules (`bib`, `signals`, `adapters`, `verify`)
-were absorbed from external scripts in plan
-[`001-absorb-bib-verification-scripts`](.planners/plans/001-absorb-bib-verification-scripts/plan.md)
-— `signals.py` is shape-independent, `adapters.py` is the per-source JSON
+Of the four bib-verification modules (`bib`, `signals`, `adapters`, `verify`;
+plan
+[`001-absorb-bib-verification-scripts`](../.planners/plans/001-absorb-bib-verification-scripts/plan.md)),
+`signals.py` is shape-independent, `adapters.py` is the per-source JSON
 boundary, `verify.py` orchestrates lookups against a `Source`. The raw record
 shapes those adapters read are declared in `models.py` as deliberately
 incomplete `TypedDict`s (plan
-[`014-source-record-models`](.planners/plans/014-source-record-models/plan.md)):
+[`014-source-record-models`](../.planners/plans/014-source-record-models/plan.md)):
 every key is optional, coverage comments say how often a surveyed record
 carried it, and `citefinder drift <cache.jsonl>` (`cache_drift` in the
 library) reports what real records carry that the model does not. Add a key
 when a consumer starts reading it, or when drift shows it on most records.
 
 `fragments.py` finds and assesses a split OpenAlex author profile (plan
-[`022-author-fragment-detection`](.planners/plans/022-author-fragment-detection/plan.md)).
+[`022-author-fragment-detection`](../.planners/plans/022-author-fragment-detection/plan.md)).
 Its thresholds (the search and candidate caps, the shared co-author count and
 share, the share of works that makes a field the anchor's) are constants at
 the top of the module, each measured on real anchors and recorded in the
@@ -74,17 +74,17 @@ cached (`_trim_author_work` in `openalex.py`) because the shared cache is
 replayed into memory on every CLI call.
 
 `build.py` goes from cached records to a `.bib` (plan
-[`023-build-bib-from-records`](.planners/plans/023-build-bib-from-records/plan.md)),
+[`023-build-bib-from-records`](../.planners/plans/023-build-bib-from-records/plan.md)),
 the reverse of `verify`. It never touches the network: `build_bib` reads
 `CachedLookup`s found by cache key. Every built value is a `BuiltField` with a
 `Label`; a rule that can be wrong must return `Label.INFERRED` with a `reason`
 and the record's own value in `raw`, never a `copied` or `normalized` field.
-[`docs/build-bib.md`](docs/build-bib.md) holds the field table and the
+[`docs/build-bib.md`](../docs/build-bib.md) holds the field table and the
 measured rates; a new rule or a changed one updates both, with a measurement
 (the plan's `measure_name_splits.py` is the one for the OpenAlex name split).
 
 The person and organization lookups (plan
-[`024-person-and-organization-lookups`](.planners/plans/024-person-and-organization-lookups/plan.md))
+[`024-person-and-organization-lookups`](../.planners/plans/024-person-and-organization-lookups/plan.md))
 report candidates with evidence and never merge or write a choice back.
 `identifiers.py` returns a value it cannot parse unchanged, never `None`
 (only `n/a`-style tokens become `None`), because a caller may write results
@@ -99,59 +99,25 @@ in `config.py`).
 
 ## Configuration
 
-The CLI reads two TOML files with the same keys: a committed **project
-config** (`citefinder.toml`, or `[tool.citefinder]` in `pyproject.toml`, found
-by walking up from the working directory) and the **user config**
-`~/.config/citefinder/config.toml` (honors `$XDG_CONFIG_HOME`):
+The user-facing reference (the two TOML files, every key, the precedence
+table) is the README's [Configuration](../README.md#configuration) section;
+keep it there, not here. What a contributor needs beyond it:
 
-```toml
-cache_dir = "data/citefinder"   # one root for every cache path; relative to this file
-
-[openalex]
-api_key = "..."    # user config or .env only — a project config ignores it with a warning
-mailto = "..."
-max_retries = 3    # optional retry/pacing knobs
-min_interval = 0.1
-
-[crossref]
-mailto = "..."
-max_retries = 3
-min_interval = 0.34   # default: 1.0 anonymous, 0.34 in the polite pool
-
-[openlibrary]         # books by ISBN (plan 021); mailto goes in the User-Agent
-mailto = "..."
-max_retries = 3
-min_interval = 1.0
-
-[loc]                 # Library of Congress SRU gateway (plain HTTP, no TLS)
-max_retries = 3
-min_interval = 1.0
-
-[orcid]               # ORCID public API (plan 024); sends no contact
-max_retries = 3
-min_interval = 0.25
-
-[ror]                 # ROR affiliation matcher
-client_id = "..."     # user config or .env only, like api_key
-max_retries = 3
-min_interval = 6.0    # default: 6.0 anonymous, 0.2 with a client id
-
-[wikidata]
-max_retries = 3
-min_interval = 0.5
-```
-
-Lookup precedence (CLI), highest first: flag (`--cache`/`--out` beat
-`--cache-dir`; `--api-key`/`--mailto`/`--max-retries`/`--min-interval`) →
-shell env, then project `.env` (`CITEFINDER_CACHE_DIR`, `OPENALEX_API_KEY`,
-`OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `ROR_CLIENT_ID`, `<SOURCE>_MAX_RETRIES`,
-`<SOURCE>_MIN_INTERVAL`) → project config → user config → default
-(`~/.cache/citefinder/<source>.jsonl` for lookups,
-`data/citefinder/<bib-dir>[-<bib-stem>]/<source>/` under cwd for `verify`).
-Config files populate the env names at CLI import (`_load_configs` in
-`cli.py`), so the commands read one source; `citefinder config` prints the
-resolved values with their sources. Library users pass values to the client
-constructors explicitly — config files are CLI-only.
+- Config files are CLI-only. `_load_configs` in `cli.py` populates the env
+  names (`CITEFINDER_CACHE_DIR`, `<SOURCE>_MAILTO`, `<SOURCE>_MAX_RETRIES`,
+  ...) at CLI import, so every command reads one source, and `citefinder
+  config` prints the resolved values with where each came from. The library
+  never loads a config file: callers pass values to the client constructors
+- A credential (`CREDENTIAL_KEYS` in `config.py`: OpenAlex's `api_key`, ROR's
+  `client_id`) is read from the user config or `.env` only. A project config
+  is meant to be committed, so one there is ignored with a warning
+- Single lookups default to `~/.cache/citefinder/<source>.jsonl`. `verify` and
+  `build-bib` have no default cache root (`_bib_root` in `cli.py` exits 2):
+  they write a folder per bib file, and the package does not pick a place in
+  the caller's working directory. The folder is
+  `<root>/<bib-dir>[-<bib-stem>]/`, named for the bib's parent directory
+  alone, so two bibs in same-named directories share one under one root
+  (plan [`026-data-storage-layout`](../.planners/plans/026-data-storage-layout/plan.md))
 
 ## Development
 

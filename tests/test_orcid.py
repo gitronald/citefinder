@@ -149,8 +149,31 @@ def test_a_private_or_malformed_record_survives_the_trim(
     )
     stored = orcid.personal_details(CARBERRY)
     assert stored == {"name": None, "other-names": {"other-name": []}}
+
+
+def test_a_payload_that_is_not_a_record_is_an_error_and_is_not_cached(
+    client: tuple[OrcidClient, MagicMock], mock_response
+) -> None:
+    orcid, session = client
     session.get.return_value = mock_response(200, ["not a record"])
-    assert orcid.personal_details(CARBERRY, refresh=True) == ["not a record"]
+    with pytest.raises(ValueError, match="not a record"):
+        orcid.personal_details(CARBERRY)
+    check = verify_orcid(CARBERRY, "Josiah Carberry", orcid)
+    assert check.verdict is OrcidVerdict.ERROR
+    assert session.get.call_count == 2  # asked again: nothing was cached
+
+
+def test_a_cached_payload_that_is_not_a_record_is_an_error(
+    client: tuple[OrcidClient, MagicMock],
+) -> None:
+    """A cache written before payloads were checked can hold one."""
+    orcid, session = client
+    assert orcid.cache is not None
+    orcid.cache.put(OrcidClient.personal_details_url(CARBERRY), ["not a record"])
+    check = verify_orcid(CARBERRY, "Josiah Carberry", orcid)
+    assert check.verdict is OrcidVerdict.ERROR
+    assert "not a record" in check.detail
+    assert session.get.call_count == 0
 
 
 def test_a_404_is_cached_as_none(

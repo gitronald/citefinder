@@ -8,6 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from citefinder.cli import app
+from citefinder.config import default_cache_dir
 
 runner = CliRunner()
 
@@ -20,17 +21,44 @@ def _env(config_env: None) -> None:
 # --- verify ------------------------------------------------------------------
 
 
-def test_verify_default_output_is_under_cwd(
+def test_verify_without_a_cache_directory_is_an_error(
+    tmp_path: Path, captured, write_bib
+) -> None:
+    """Nothing is written under the working directory on a guess."""
+    bib = write_bib(tmp_path / "paper")
+
+    result = runner.invoke(app, ["verify", str(bib)])
+
+    assert result.exit_code == 2
+    assert "no cache directory is set" in result.output
+    assert "--out" in result.output
+    assert [p.name for p in tmp_path.iterdir() if p.name != "home"] == ["paper"]
+
+
+def test_verify_out_alone_needs_no_cache_directory(
+    tmp_path: Path, captured, write_bib
+) -> None:
+    bib = write_bib(tmp_path / "paper")
+    out = tmp_path / "run"
+
+    result = runner.invoke(app, ["verify", str(bib), "--out", str(out)])
+
+    assert result.exit_code == 0, result.output
+    assert (out / "results.json").is_file()
+    # The shared fallback is then the default lookup cache.
+    assert captured["fallback_cache"] == default_cache_dir() / "openalex.jsonl"
+
+
+def test_verify_files_refs_bib_under_its_directory_name(
     tmp_path: Path, monkeypatch, captured, write_bib
 ) -> None:
     bib = write_bib(tmp_path / "paper")
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CITEFINDER_CACHE_DIR", "caches")
 
     result = runner.invoke(app, ["verify", str(bib)])
 
     assert result.exit_code == 0, result.output
-    # `refs.bib` is filed under its parent directory's name.
-    out = tmp_path / "data" / "citefinder" / "paper" / "openalex"
+    out = tmp_path / "caches" / "paper" / "openalex"
     assert (out / "results.json").is_file()
     assert captured["cache_path"] == out / "openalex.jsonl"
 
@@ -75,10 +103,10 @@ def test_verify_anchors_a_relative_bib_path_before_naming_its_directory(
     write_bib(tmp_path / "paper")
     monkeypatch.chdir(tmp_path / "paper")
 
-    result = runner.invoke(app, ["verify", "refs.bib"])
+    result = runner.invoke(app, ["verify", "refs.bib", "--cache-dir", "caches"])
 
     assert result.exit_code == 0, result.output
-    out = tmp_path / "paper" / "data" / "citefinder" / "paper" / "openalex"
+    out = tmp_path / "paper" / "caches" / "paper" / "openalex"
     assert (out / "results.json").is_file()
     assert captured["cache_path"] == out / "openalex.jsonl"
 
@@ -279,6 +307,37 @@ def test_verify_fallback_hit_makes_no_request_and_writes_only_the_run(
     assert "0 network call(s), 1 cache hit(s)" in result.output
     assert shared.path.read_bytes() == before
     assert not (caches / "paper" / "openalex" / "openalex.jsonl").exists()
+    # No run cache was written, so none is announced.
+    assert "results.json\n" in result.output
+    assert "Lookups cached in" not in result.output
+
+
+def test_verify_counts_lookups_not_entries(tmp_path: Path, monkeypatch) -> None:
+    """A DataCite DOI Crossref never has makes no lookup: neither a call nor a hit."""
+    from citefinder.cache import JsonlCache
+
+    caches = tmp_path / "caches"
+    shared = JsonlCache(caches / "crossref.jsonl")
+    shared.put("https://api.crossref.org/works/10.1/dead", None)
+    bib = tmp_path / "paper" / "refs.bib"
+    bib.parent.mkdir()
+    bib.write_text(
+        "@article{k1,\n  title = {A Paper},\n  doi = {10.1/dead},\n}\n"
+        "@article{k2,\n  title = {B Paper},\n  doi = {10.48550/arXiv.2401.1},\n}\n"
+    )
+
+    def no_network(*args: object, **kwargs: object) -> None:
+        raise AssertionError("verify reached the network")
+
+    monkeypatch.setattr("requests.Session.get", no_network)
+    args = ["verify", str(bib), "--cache-dir", str(caches), "--source", "crossref"]
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    assert "[hit]" in next(line for line in lines if " k1 " in line)
+    assert "[n/a]" in next(line for line in lines if " k2 " in line)
+    assert "0 network call(s), 1 cache hit(s)" in result.output
 
 
 def test_verify_counts_exclude_the_rate_limit_snapshot(

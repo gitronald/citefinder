@@ -292,8 +292,8 @@ class WikidataClient(CachedJsonClient):
         """Candidate items for an organization `name`, in search rank order.
 
         Each carries the first website and ROR id by rank (preferred before
-        normal) and its countries' labels. At most three requests when
-        nothing is cached: the search, the items, and the countries.
+        normal) and its countries' labels. With nothing cached that is the
+        search, then one request per 50 items and one per 50 countries.
         """
         hits = self.search(name, limit, refresh=refresh)
         items = self.entities([hit["id"] for hit in hits], refresh=refresh)

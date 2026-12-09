@@ -7,8 +7,8 @@ what it flags, and recording a correction.
 ## Files
 
 Only the `.bib` belongs in the project's repository. The rest sits under the
-cache root (`{cli} config` shows it; `data/citefinder` under the working
-directory by default), in the directory `verify` uses for the same bib:
+cache root (`{cli} config` shows it on its `bib files:` line; there is no
+default, so `build-bib` exits 2 until one is set), in the directory `verify` uses for the same bib:
 
 ```
 <root>/crossref.jsonl, <root>/openalex.jsonl   # records, shared by every bib
@@ -23,14 +23,17 @@ files.
 
 ## Caching the lookups
 
-The build never fetches. Cache each DOI in both sources, under the build's
-root (the lookup commands default to `~/.cache/citefinder`):
+The build never fetches. Cache each DOI under the build's root (the lookup
+commands default to `~/.cache/citefinder`). The Crossref lookup is required
+unless the DOI is DataCite's (arXiv, Zenodo); the OpenAlex one is required
+only where Crossref has no record, and otherwise fills what Crossref lacks:
 
 ```bash
+grep -v -e '^[[:space:]]*$' -e '^[[:space:]]*#' <root>/<bib-dir>/dois.txt |
 while read -r doi; do
   {cli} crossref doi "$doi" --cache-dir <root> > /dev/null
   {cli} doi "$doi" --cache-dir <root> > /dev/null
-done < <root>/<bib-dir>/dois.txt
+done
 ```
 
 A `not found` is fine: the 404 is cached, and that is what the build needs to

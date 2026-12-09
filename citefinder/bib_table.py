@@ -27,14 +27,11 @@ def bib_to_table(text: str) -> pl.DataFrame:
             f"bib field(s) {reserved} collide with the table's key/entry_type columns"
         )
 
-    if not entries:
-        return pl.DataFrame(schema={"key": pl.Utf8, "entry_type": pl.Utf8})
-
+    # The columns are known, so none is inferred: a field that first appears
+    # on the last entry has its column, and an empty bib has the two fixed ones.
+    schema = {name: pl.Utf8 for name in ("key", "entry_type", *sorted(fields))}
     rows = [{"key": e.key, "entry_type": e.etype, **e.fields} for e in entries]
-    # Scan every row for columns so a late-appearing field is not dropped.
-    df = pl.DataFrame(rows, infer_schema_length=None)
-    other = sorted(c for c in df.columns if c not in ("key", "entry_type"))
-    return df.select(["key", "entry_type", *other])
+    return pl.DataFrame(rows, schema=schema)
 
 
 def table_to_bib(df: pl.DataFrame, indent: str = "  ") -> str:

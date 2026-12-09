@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NoReturn
 
 import requests
 import typer
@@ -28,6 +28,7 @@ from pkgskills import register
 from citefinder._base import (
     DEFAULT_MAX_RETRIES,
     DEFAULT_MIN_INTERVAL,
+    package_version,
     validate_knob,
 )
 from citefinder.adapters import AuthorProfile, openalex_to_author
@@ -46,10 +47,14 @@ from citefinder.build import (
 )
 from citefinder.cache import (
     SOURCE_HOSTS,
+    JsonlCache,
+    LayeredCache,
     MergeStats,
     SourceStats,
     merge_caches,
+    merge_sources,
     read_records,
+    strays,
     summarize_caches,
     write_records,
 )
@@ -80,8 +85,8 @@ from citefinder.loc import LOC_MIN_INTERVAL, LocClient
 from citefinder.models import cache_drift
 from citefinder.openalex import (
     OpenAlexClient,
+    author_ids_on,
     author_path,
-    cached_author_ids,
     datacite_note,
     datacite_registrar,
 )
@@ -209,13 +214,17 @@ app.add_typer(cache_app, name="cache")
 # Mounts `skill`, `doc`, and `install`.
 register(app, HOST)
 
+_SOURCES: tuple[str, ...] = tuple(sorted(set(SOURCE_HOSTS.values())))
+
 _CACHE_HELP = (
     "JSONL cache path (default: <cache-dir>/{source}.jsonl). Overrides --cache-dir."
 )
 _CACHE_DIR_HELP = (
-    "Directory the {what} derives from: <cache-dir>/{layout} (default {default}). "
+    "Directory the {what} derives from: <cache-dir>/{layout} ({default}). "
     "Also CITEFINDER_CACHE_DIR in the env or `cache_dir` in a config file."
 )
+_LOOKUP_DEFAULT = "default ~/.cache/citefinder"
+_NO_DEFAULT = "required: there is no default"
 OpenAlexCacheOption = typer.Option(
     None, "--cache", help=_CACHE_HELP.format(source="openalex")
 )
@@ -226,7 +235,7 @@ CacheDirOption = typer.Option(
     None,
     "--cache-dir",
     help=_CACHE_DIR_HELP.format(
-        what="cache path", layout="<source>.jsonl", default="~/.cache/citefinder"
+        what="cache path", layout="<source>.jsonl", default=_LOOKUP_DEFAULT
     ),
 )
 VerifyCacheDirOption = typer.Option(
@@ -235,7 +244,7 @@ VerifyCacheDirOption = typer.Option(
     help=_CACHE_DIR_HELP.format(
         what="output dir",
         layout="<bib-dir>[-<bib-stem>]/<source>/",
-        default="data/citefinder under the working directory",
+        default=f"{_NO_DEFAULT}, unless --out is given",
     ),
 )
 BuildCacheDirOption = typer.Option(
@@ -245,7 +254,7 @@ BuildCacheDirOption = typer.Option(
         what="build",
         layout="<source>.jsonl for the records, "
         "<cache-dir>/<bib-dir>[-<bib-stem>]/ for the bib's own files",
-        default="data/citefinder under the working directory",
+        default=_NO_DEFAULT,
     ),
 )
 AuthorsCacheDirOption = typer.Option(
@@ -254,7 +263,7 @@ AuthorsCacheDirOption = typer.Option(
     help=_CACHE_DIR_HELP.format(
         what="shared fallback cache",
         layout="openalex.jsonl",
-        default="data/citefinder under the working directory",
+        default=_LOOKUP_DEFAULT,
     ),
 )
 NoFallbackOption = typer.Option(
@@ -267,7 +276,8 @@ OpenAlexMailtoOption = typer.Option(
     None,
     "--mailto",
     envvar="OPENALEX_MAILTO",
-    help="Email for OpenAlex's polite pool (also OPENALEX_MAILTO env or config.toml).",
+    help="Contact email sent to OpenAlex; it had no measured effect on quota or "
+    "cost (also OPENALEX_MAILTO env or config.toml).",
 )
 CrossrefMailtoOption = typer.Option(
     None,
@@ -336,9 +346,24 @@ OpenAlexMaxRetriesOption, OpenAlexMinIntervalOption = _pacing_options(
 CrossrefMaxRetriesOption, CrossrefMinIntervalOption = _pacing_options(
     "crossref", _CROSSREF_MIN_INTERVAL_DEFAULT
 )
-# `isbn` drives two clients; the Library of Congress one takes the same values.
-OpenLibraryMaxRetriesOption, OpenLibraryMinIntervalOption = _pacing_options(
-    "openlibrary", str(OPENLIBRARY_MIN_INTERVAL)
+# `isbn` drives two clients. A flag sets both; unset, each reads its own env
+# (`_source_client_kwargs`), so these carry no `envvar`: bound to Open
+# Library's, its setting would reach the Library of Congress client as a flag.
+_BOOK_ENV = "OPENLIBRARY_{knob} and LOC_{knob}"
+BookMaxRetriesOption = typer.Option(
+    None,
+    "--max-retries",
+    min=0,
+    help=_MAX_RETRIES_HELP.format(env=_BOOK_ENV.format(knob="MAX_RETRIES")),
+)
+BookMinIntervalOption = typer.Option(
+    None,
+    "--min-interval",
+    min=0.0,
+    help=_MIN_INTERVAL_HELP.format(
+        default=str(OPENLIBRARY_MIN_INTERVAL),
+        env=_BOOK_ENV.format(knob="MIN_INTERVAL"),
+    ),
 )
 OpenLibraryMailtoOption = typer.Option(
     None,
@@ -489,15 +514,11 @@ def _book_lookup(
     adds the shared files as read-only fallbacks.
     """
     root = out_dir if out_dir is not None else _cache_dir(cache_dir)
-    shared = _verify_root(cache_dir) if fallback else None
 
     def paths(source: str) -> dict[str, Any]:
         path = resolve_cache_path(source, root)
-        if shared is None:
-            return {"cache_path": path}
-        shared_path = resolve_cache_path(source, shared)
-        coincide = shared_path.resolve() == path.resolve()
-        return {"cache_path": path, "fallback_cache": None if coincide else shared_path}
+        shared = _shared_fallback(source, path, cache_dir, not fallback)
+        return {"cache_path": path, "fallback_cache": shared}
 
     openlibrary = OpenLibraryClient(
         **paths("openlibrary"),
@@ -511,9 +532,28 @@ def _book_lookup(
     return BookLookup(openlibrary, loc)
 
 
-def _verify_root(cache_dir: Path | None) -> Path:
-    """The directory `verify` files its output under (also what `config` prints)."""
-    return _cache_dir(cache_dir) or Path.cwd() / "data" / "citefinder"
+def _bib_root(cache_dir: Path | None, also: str = "") -> Path:
+    """The cache root a bib's own files are kept under, or exit 2 when unset.
+
+    There is no default: a folder under the working directory would be a
+    guess about a project this tool knows nothing of, and would put one bib's
+    files in a different place for each directory the command is run from.
+    `also` names a command's own way round the requirement.
+    """
+    root = _cache_dir(cache_dir)
+    if root is None:
+        typer.echo(
+            "Error: no cache directory is set, so there is nowhere to keep this "
+            "bib's files.\n"
+            "Set one with --cache-dir, CITEFINDER_CACHE_DIR, or `cache_dir` "
+            "under [tool.citefinder] in pyproject.toml (in a citefinder.toml "
+            f"where there is no pyproject.toml) or in the user config{also}.\n"
+            '`cache_dir = "data/citefinder"` there keeps the folder earlier '
+            "versions used by default.",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    return root
 
 
 def _shared_fallback(
@@ -521,33 +561,40 @@ def _shared_fallback(
 ) -> Path | None:
     """The shared file `cache merge` writes, to read behind a run's `cache_path`.
 
-    `None` when turned off, or when the shared file is `cache_path` itself.
+    `<cache-dir>/<source>.jsonl`, under `~/.cache/citefinder` when no cache
+    directory is set: where single lookups are cached. `None` when turned
+    off, or when the shared file is `cache_path` itself.
     """
     if no_fallback:
         return None
-    shared = resolve_cache_path(source, _verify_root(cache_dir))
+    shared = resolve_cache_path(source, _cache_dir(cache_dir))
     return None if shared.resolve() == cache_path.resolve() else shared
 
 
 _PRIMARY_BIB_STEM = "refs"
 
 
-def _bib_dir(bib_file: Path, cache_dir: Path | None) -> Path:
+def _bib_path(bib_file: Path) -> Path:
+    """`bib_file` made absolute without resolving symlinks, so a linked
+    directory keeps its name."""
+    return Path(os.path.normpath(bib_file.absolute()))
+
+
+def _bib_dir(bib_file: Path, cache_dir: Path | None, also: str = "") -> Path:
     """Where a bib's files live under the cache root: `<root>/<bib-dir>[-<bib-stem>]/`.
 
-    The stem suffix is omitted for `refs.bib`. The path is made absolute
-    first, without resolving symlinks, so a linked directory keeps its name.
+    The stem suffix is omitted for `refs.bib`. Exits when no root is set
+    (`_bib_root`).
     """
-    bib = Path(os.path.normpath(bib_file.absolute()))
+    bib = _bib_path(bib_file)
     name = bib.parent.name
     if bib.stem != _PRIMARY_BIB_STEM:
         name = f"{name}-{bib.stem}"
-    return _verify_root(cache_dir) / name
+    return _bib_root(cache_dir, also) / name
 
 
-def _verify_out_dir(bib_file: Path, source: str, cache_dir: Path | None) -> Path:
-    """The default `verify` output dir: `<bib's dir under the root>/<source>/`."""
-    return _bib_dir(bib_file, cache_dir) / source
+# What `build-bib` writes there: JSONL, but not a cache.
+_PROVENANCE_NAME = "provenance.jsonl"
 
 
 def _require_file(path: Path, label: str = "", code: int = 1) -> None:
@@ -603,8 +650,8 @@ def isbn(
     isbn: str,
     cache_dir: Path | None = CacheDirOption,
     mailto: str | None = OpenLibraryMailtoOption,
-    max_retries: int | None = OpenLibraryMaxRetriesOption,
-    min_interval: float | None = OpenLibraryMinIntervalOption,
+    max_retries: int | None = BookMaxRetriesOption,
+    min_interval: float | None = BookMinIntervalOption,
     no_loc: bool = NoLocOption,
 ) -> None:
     """Look up a book by ISBN: Open Library, then the Library of Congress.
@@ -674,6 +721,14 @@ def author(
     _emit_or_exit(record if raw else summary, author_id)
 
 
+def _stopped(exc: Exception, where: str = "") -> NoReturn:
+    """Report a request that failed mid-run and exit 1; the cache keeps what
+    was fetched, so a re-run resumes."""
+    typer.echo(f"Error: {exc}", err=True)
+    typer.echo(f"Stopped{where}; re-run to resume from the cache.", err=True)
+    raise typer.Exit(code=1) from exc
+
+
 def _one_line(text: str) -> str:
     """`text` with every run of whitespace, tabs and newlines included, as one space."""
     return " ".join(text.split())
@@ -715,16 +770,22 @@ def authors_from_cache(
     Two IDs whose names match in full are one person split across two profiles
     or two namesakes. The summary counts such pairs, and `--same-names` prints
     them (`id_a`, `name_a`, `id_b`, `name_b`) in place of the table, at no
-    further request; `author-fragments` on either ID settles a pair.
+    further request; `author-fragments` on either ID gathers the evidence for a
+    pair.
     """
     _require_file(cache)
-    ids = cached_author_ids(read_records(cache))
+    # The file is decoded once: the client answers from the same replay the
+    # author IDs are read from, so a superseded lookup contributes no author.
+    primary = JsonlCache(cache)
+    ids = author_ids_on(primary.items())
     if not ids:
         typer.echo(f"no OpenAlex DOI lookups with linked authors in {cache}", err=True)
         return
+    fallback = _shared_fallback("openalex", cache, cache_dir, no_fallback)
     client = OpenAlexClient(
-        cache_path=cache,
-        fallback_cache=_shared_fallback("openalex", cache, cache_dir, no_fallback),
+        cache=primary
+        if fallback is None
+        else LayeredCache(primary, JsonlCache(fallback)),
         mailto=mailto,
         api_key=api_key,
         **_client_kwargs(max_retries, min_interval),
@@ -738,12 +799,7 @@ def authors_from_cache(
         try:
             profile = openalex_to_author(client.lookup_author(author_id))
         except requests.RequestException as exc:
-            typer.echo(f"Error: {exc}", err=True)
-            typer.echo(
-                f"Stopped after {done} of {len(ids)}; re-run to resume from the cache.",
-                err=True,
-            )
-            raise typer.Exit(code=1) from exc
+            _stopped(exc, f" after {done} of {len(ids)}")
         if profile is None:
             missing += 1
             if not same_names:
@@ -920,9 +976,7 @@ def author_fragments(
             refresh=refresh,
         )
     except requests.RequestException as exc:
-        typer.echo(f"Error: {exc}", err=True)
-        typer.echo("Stopped; re-run to resume from the cache.", err=True)
-        raise typer.Exit(code=1) from exc
+        _stopped(exc)
     if report is None:
         typer.echo(f"not found: {author_id}", err=True)
         raise typer.Exit(code=1)
@@ -967,7 +1021,8 @@ def orcid_cmd(
     - `not-found`: ORCID has no record for it.
     - `name-mismatch`: the record's family name is not the name's.
     - `name-partial`: the family name matches and the rest differs, or the
-      names only share a word, or an other name on the record matches.
+      names only share a word, or an other name on the record matches while
+      the family name does not.
     - `name-absent`: the record hides its names or shows no family name.
     - `error`: the request failed; re-run it.
     - `ok`: the names match (offline: the check digit passes; with no
@@ -1097,9 +1152,7 @@ def person_cmd(
             recent=recent,
         )
     except requests.RequestException as exc:
-        typer.echo(f"Error: {exc}", err=True)
-        typer.echo("Stopped; re-run to resume from the cache.", err=True)
-        raise typer.Exit(code=1) from exc
+        _stopped(exc)
     if not report.candidates:
         typer.echo(f"no OpenAlex profile: {name}", err=True)
         raise typer.Exit(code=1)
@@ -1242,7 +1295,12 @@ def ratelimit(
         None, "--cache", help="JSONL cache holding the snapshot."
     ),
     cache_dir: Path | None = CacheDirOption,
-    mailto: str | None = typer.Option(None, "--mailto", help="Polite-pool email."),
+    mailto: str | None = typer.Option(
+        None,
+        "--mailto",
+        help="Contact email sent with the request "
+        "(also <SOURCE>_MAILTO env or config.toml).",
+    ),
     api_key: str | None = ApiKeyOption,
 ) -> None:
     """Report what the source last said about your remaining quota.
@@ -1253,11 +1311,15 @@ def ratelimit(
     if source not in ("openalex", "crossref"):
         typer.echo(f"Error: unknown source {source!r} (openalex or crossref)", err=True)
         raise typer.Exit(code=2)
+    # The configured contact, retries, and pacing, as any other command uses:
+    # Crossref's pool, and so its quota, follows the contact.
+    knobs = _source_client_kwargs(source, None, None, mailto)
+    path = _cache_path(source, cache, cache_dir)
     client: OpenAlexClient | CrossrefClient
     if source == "openalex":
-        client = _openalex_client(cache, cache_dir, mailto, api_key, None, None)
+        client = OpenAlexClient(cache_path=path, api_key=api_key, **knobs)
     else:
-        client = _crossref_client(cache, cache_dir, mailto, None, None)
+        client = CrossrefClient(cache_path=path, **knobs)
 
     snapshot = client.rate_limit
     headers = snapshot.get("headers") if isinstance(snapshot, dict) else None
@@ -1362,8 +1424,8 @@ def verify(
     mailto: str | None = typer.Option(
         None,
         "--mailto",
-        help="Email for the source's polite pool "
-        "(also <SOURCE>_MAILTO env or config.toml).",
+        help="Contact email for the source: Crossref's polite pool, no measured "
+        "effect on OpenAlex (also <SOURCE>_MAILTO env or config.toml).",
     ),
     out: Path | None = typer.Option(
         None,
@@ -1397,8 +1459,10 @@ def verify(
 ) -> None:
     """Verify a `.bib` against Crossref or OpenAlex.
 
-    Looks up each entry's `doi` directly, else searches by author + title +
-    year. Writes a JSONL response cache and `results.json` to the output dir.
+    Looks up each entry's `doi` directly, else searches: Crossref by author +
+    title + year, OpenAlex by title alone, with the author and year checked
+    against each hit. Writes a JSONL response cache and `results.json` to the
+    output dir.
 
     With `--books`, a book entry with an `isbn` and no `doi` is checked against
     its catalog record (`method=isbn`), and `results.json` gains per-entry
@@ -1412,7 +1476,8 @@ def verify(
     if out is not None:
         out_dir = _anchor_or_exit(out, Path.cwd())
     else:
-        out_dir = _verify_out_dir(bib_file, source, cache_dir)
+        also = ", or name this run's output folder with --out"
+        out_dir = _bib_dir(bib_file, cache_dir, also) / source
     out_dir.mkdir(parents=True, exist_ok=True)
 
     cache_path = resolve_cache_path(source, out_dir)
@@ -1453,28 +1518,37 @@ def verify(
     def network_calls() -> int:
         return src.network_calls + (lookup.network_calls if lookup else 0)
 
+    def cache_hits() -> int:
+        return src.cache_hits + (lookup.cache_hits if lookup else 0)
+
     def retries() -> int:
         return src.retries + (lookup.retries if lookup else 0)
 
     for i, entry in enumerate(entries, 1):
-        calls_before = network_calls()
+        calls_before, hits_before = network_calls(), cache_hits()
         typer.echo(f"  [{i:>{width}}/{len(entries)}] {entry.key:<30}", nl=False)
         r = verify_entry(entry, src, lookup)
         results.append(r)
-        # A book check can make several calls per entry, so the run total counts calls.
-        was_network = network_calls() > calls_before
+        # An entry is `net` when any of its lookups reached the network, `hit`
+        # when the cache answered them all, and `n/a` when it made none (a
+        # DataCite DOI Crossref never has, a name that would not parse).
+        if network_calls() > calls_before:
+            net_or_hit = "net"
+        elif cache_hits() > hits_before:
+            net_or_hit = "hit"
+        else:
+            net_or_hit = "n/a"
         status_counts[r.status] += 1
         sim = f"{r.similarity:.2f}" if r.similarity is not None else "  - "
-        net_or_hit = "net" if was_network else "hit"
         running = " ".join(f"{k}={v}" for k, v in sorted(status_counts.items()))
         typer.echo(f" {r.status:<14} {r.method:<7} sim={sim} [{net_or_hit}]  {running}")
 
     elapsed = time.monotonic() - t0
     total_retries = retries()
-    total_calls = network_calls()
+    # Lookups, not entries: a book check makes several, a skipped entry none.
     typer.echo(
-        f"\nDone in {elapsed:.1f}s — {total_calls} network call(s), "
-        f"{max(len(entries) - total_calls, 0)} cache hit(s), "
+        f"\nDone in {elapsed:.1f}s — {network_calls()} network call(s), "
+        f"{cache_hits()} cache hit(s), "
         f"{total_retries} retr{'y' if total_retries == 1 else 'ies'}."
     )
     typer.echo(
@@ -1489,7 +1563,10 @@ def verify(
     }
     (out_dir / "results.json").write_text(_to_json(payload) + "\n")
 
-    typer.echo(f"\nWrote {out_dir}/results.json, {cache_path.name}")
+    typer.echo(f"\nWrote {out_dir}/results.json")
+    # A run answered wholly by the shared fallback has nothing of its own to cache.
+    if cache_path.is_file():
+        typer.echo(f"Lookups cached in {cache_path}")
 
 
 # --- build-bib ---------------------------------------------------------------
@@ -1549,7 +1626,7 @@ def build_bib_cmd(
     labeled `override` on the next build.
     """
     side = _bib_dir(bib_file, cache_dir)
-    root = _verify_root(cache_dir)
+    root = _bib_root(cache_dir)
     dois_path = dois if dois is not None else side / "dois.txt"
     if not dois_path.is_file():
         typer.echo(
@@ -1623,10 +1700,12 @@ def build_bib_cmd(
     bib_file.parent.mkdir(parents=True, exist_ok=True)
     bib_file.write_text(render_bib(build.entries), encoding="utf-8")
     side.mkdir(parents=True, exist_ok=True)
-    provenance = side / "provenance.jsonl"
+    provenance = side / _PROVENANCE_NAME
+    # Resolved once: the installed metadata is read on every call.
+    version = package_version()
     provenance.write_text(
         "".join(
-            json.dumps(provenance_row(entry), ensure_ascii=False) + "\n"
+            json.dumps(provenance_row(entry, version), ensure_ascii=False) + "\n"
             for entry in build.entries
         ),
         encoding="utf-8",
@@ -1726,28 +1805,18 @@ def config_cmd(cache_dir: Path | None = CacheDirOption) -> None:
         typer.echo(f"{label:<{label_width}}  {source:<7}  {value}")
 
     typer.echo()
-    cached_sources = (
-        "openalex",
-        "crossref",
-        "openlibrary",
-        "loc",
-        "orcid",
-        "ror",
-        "wikidata",
-    )
-    for name in cached_sources:
+    for name in _SOURCES:
         typer.echo(f"{name + ' cache:':<19} {resolve_cache_path(name, root)}")
-    verify_root = _verify_root(cache_dir)
-    typer.echo(
-        f"verify output:   {verify_root / '<bib-dir>[-<bib-stem>]' / '<source>'}/"
-    )
+    if root is None:
+        where = "(none: verify and build-bib need a cache_dir)"
+    else:
+        where = f"{root / '<bib-dir>[-<bib-stem>]'}/"
+    typer.echo(f"{'bib files:':<19} {where}")
 
 
 # --- cache maintenance ------------------------------------------------------
 #
 # Consolidation is always explicit: only `cache merge` merges anything.
-
-_SOURCES: tuple[str, ...] = tuple(sorted(set(SOURCE_HOSTS.values())))
 
 ExtraOption = typer.Option(
     None,
@@ -1777,9 +1846,15 @@ def _cache_root(cache_dir: Path | None) -> Path:
     return root
 
 
-def _find(root: Path, pattern: str) -> list[Path]:
+def _cache_files(root: Path) -> list[Path]:
+    """Every JSONL cache under `root`, whatever its name.
+
+    `build-bib`'s provenance file is JSONL too and lives under the same root;
+    it is not a cache, and reading it as one warns on every line.
+    """
     with _report_errors(OSError, prefix=f"cannot read {root}: "):
-        return sorted(root.rglob(pattern))
+        found = sorted(root.rglob("*.jsonl"))
+    return [path for path in found if path.name != _PROVENANCE_NAME]
 
 
 def _labelled(pairs: list[tuple[str, object]]) -> None:
@@ -1839,7 +1914,7 @@ def cache_stats_cmd(cache_dir: Path | None = CacheDirOption) -> None:
     them, not by file name. Distinct-key counts use the newest row per key.
     """
     root = _cache_root(cache_dir)
-    paths = _find(root, "*.jsonl")
+    paths = _cache_files(root)
     typer.echo(f"cache dir: {root}")
     typer.echo(f"files:     {len(paths)}")
     summary = summarize_caches(paths)
@@ -1856,7 +1931,13 @@ def cache_stats_cmd(cache_dir: Path | None = CacheDirOption) -> None:
                 (
                     "distinct keys",
                     f"{stats.keys} ({stats.lookups} lookup(s), "
-                    f"{stats.searches} search(es))",
+                    f"{stats.searches} search(es)"
+                    + (
+                        f", {stats.snapshots} quota snapshot(s)"
+                        if stats.snapshots
+                        else ""
+                    )
+                    + ")",
                 ),
                 ("cached 404s", stats.misses),
                 ("rows with no ts", stats.missing_ts),
@@ -1879,27 +1960,36 @@ def cache_merge_cmd(
     source its host names, wherever it was found. Across files the newest `ts`
     wins; within one file the later line does. Winners keep their own `ts`.
 
-    Dry run by default. Inputs are never modified.
+    Dry run by default. Only the shared files are rewritten, and they are
+    inputs too: a row appended to one while the merge runs is lost. Per-run
+    caches are never modified.
     """
     root = _cache_root(cache_dir)
     extras = [_anchor_or_exit(p, Path.cwd()) for p in extra or []]
     for path in extras:
         _require_file(path, label="--extra ", code=2)
-    # `merge_caches` reads a file named twice only once.
-    inputs = _find(root, "*.jsonl") + extras
+    # A file named twice is read only once.
+    inputs = _cache_files(root) + extras
     typer.echo(f"cache dir: {root}")
-    # Merge every source before writing: the targets are inputs too.
-    merged = [
-        (source, merge_caches(inputs, source=source, keep_records=keep_records))
-        for source in _SOURCES
-    ]
-    for source, (rows, stats) in merged:
+    # Read everything before writing: the targets are inputs too.
+    merged = merge_sources(inputs, sources=_SOURCES, keep_records=keep_records)
+    targets = {source: resolve_cache_path(source, root) for source in _SOURCES}
+    stray = {source: strays(target) for source, target in targets.items()}
+    for source, (rows, stats) in merged.items():
         typer.echo(f"\n{source} ({stats.files} file(s) read)")
-        if not rows:
+        if not rows and not stray[source]:
             typer.echo("  no rows found")
             continue
-        _report_merge(stats)
-        _apply(rows, resolve_cache_path(source, root), write)
+        if not rows:
+            # Its rows went to the sources that answered them; left as it is,
+            # the next merge would find and rehome them again.
+            typer.echo(
+                f"  no rows of its own; {stray[source]} row(s) in "
+                f"{targets[source].name} belong to another source"
+            )
+        else:
+            _report_merge(stats)
+        _apply(rows, targets[source], write)
 
 
 @cache_app.command("compact")
@@ -1919,6 +2009,15 @@ def cache_compact_cmd(
     rows, stats = merge_caches([path], keep_records=keep_records)
     typer.echo(f"{path}")
     _report_merge(stats)
+    if not rows and path.stat().st_size:
+        # Some other JSONL (a provenance file), or a cache damaged throughout:
+        # compacting it would leave an empty file.
+        typer.echo(
+            "Error: no readable cache rows in a file that is not empty; "
+            "nothing to compact, and nothing written",
+            err=True,
+        )
+        raise typer.Exit(code=1)
     _apply(rows, path, write)
 
 

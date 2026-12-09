@@ -7,8 +7,8 @@ deliberately incomplete:
   share of surveyed records that carried it; a record missing any key must not
   crash a consumer.
 - A key whose value was sometimes JSON `null` is typed `X | None`.
-- Keys on fewer than about 5% of records are left out unless a consumer reads
-  them.
+- As a guideline, keys on fewer than about 5% of surveyed records are left
+  out unless a consumer reads them; a few rarer ones are declared.
 - Add a key when a consumer starts reading it, or a nested class when a
   consumer reaches inside a dict-valued field.
 
@@ -615,15 +615,12 @@ class MarcRecord(TypedDict, total=False):
 # --- Drift check ------------------------------------------------------------
 
 
-def _nested_model(hint: Any) -> type | None:
-    """The TypedDict class inside a hint like `X`, `X | None`, or `list[X]`."""
+def _nested_models(hint: Any) -> list[type]:
+    """The TypedDict classes inside a hint like `X`, `X | None`, `list[X]`,
+    or `X | Y`."""
     if is_typeddict(hint):
-        return hint
-    for arg in get_args(hint):
-        found = _nested_model(arg)
-        if found is not None:
-            return found
-    return None
+        return [hint]
+    return [model for arg in get_args(hint) for model in _nested_models(arg)]
 
 
 @cache
@@ -636,7 +633,9 @@ def undeclared_keys(record: Any, model: type, prefix: str = "") -> list[str]:
     """Dotted paths in `record` that `model` does not declare.
 
     Walks dict-valued and list-of-dict-valued keys whose declared type names a
-    nested TypedDict; other values are not inspected. List elements are
+    nested TypedDict; other values are not inspected. Where the type names
+    several (a Crossref envelope's `message` is a work or a search page), the
+    value is measured against the one it fits best. List elements are
     reported with `[]` (`author[].suffix`). The result is sorted and unique,
     so a batch of records can be folded into one set for a drift report:
 
@@ -653,44 +652,55 @@ def undeclared_keys(record: Any, model: type, prefix: str = "") -> list[str]:
         if key not in hints:
             out.add(path)
             continue
-        nested = _nested_model(hints[key])
-        if nested is None:
+        nested = _nested_models(hints[key])
+        if not nested:
             continue
         if isinstance(value, dict):
-            out.update(undeclared_keys(value, nested, f"{path}."))
+            out.update(_best_fit(value, nested, f"{path}."))
         elif isinstance(value, list):
             for item in value:
-                out.update(undeclared_keys(item, nested, f"{path}[]."))
+                out.update(_best_fit(item, nested, f"{path}[]."))
     return sorted(out)
+
+
+def _best_fit(record: Any, models: list[type], prefix: str) -> list[str]:
+    """`undeclared_keys` against whichever of `models` leaves the fewest."""
+    return min((undeclared_keys(record, model, prefix) for model in models), key=len)
 
 
 def _model_for(row: CacheRow) -> tuple[str, type, Any] | None:
     """Which model a cache row's value is measured against.
 
-    Routes by the host in the key, by `/works/` versus `/works?`, and by an
-    `/authors/` or `/authors` path. Returns `(kind, model, record)` with the
-    Crossref envelope unwrapped, or None for a cached 404 or an uncovered key.
+    Routes by the key's host (any case) and its path: `/works/<id>` against
+    `/works`, `/authors/<id>` against `/authors`. The parsed host and path,
+    not the whole key: another host can hold an API's name, and a DOI or a
+    searched title can hold `/authors/`. Returns `(kind, model, record)` with
+    the Crossref envelope unwrapped, or None for a cached 404 or an uncovered
+    key.
     """
     key, value = row.get("key", ""), row.get("value")
-    if not isinstance(value, dict):
+    if not isinstance(key, str) or not isinstance(value, dict):
         return None
-    page = "/works?" in key
-    if "api.crossref.org" in key and "/works" in key:
+    try:
+        parts = urlsplit(key)
+    except ValueError:
+        return None
+    host, path = parts.netloc.lower(), parts.path
+    if host == "api.crossref.org":
         record = value.get("message")
-        if page:
+        if path == "/works":
             return "crossref-search", CrossrefSearchMessage, record
-        return "crossref-work", CrossrefWork, record
-    if "api.openalex.org" in key:
-        # The path, not the whole key: a DOI or a searched title can hold `/authors/`.
-        path = urlsplit(key).path
+        if path.startswith("/works/"):
+            return "crossref-work", CrossrefWork, record
+    elif host == "api.openalex.org":
         if path.startswith("/authors/"):
             return "openalex-author", OpenAlexAuthorProfile, value
         if path == "/authors":
             return "openalex-author-search", OpenAlexAuthorSearchPage, value
-    if "api.openalex.org" in key and "/works" in key:
-        if page:
+        if path == "/works":
             return "openalex-search", OpenAlexSearchPage, value
-        return "openalex-work", OpenAlexWork, value
+        if path.startswith("/works/"):
+            return "openalex-work", OpenAlexWork, value
     return None
 
 

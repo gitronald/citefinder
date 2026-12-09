@@ -1,8 +1,7 @@
 # Crossref rate limits
 
 What the Crossref REST API advertises, how `citefinder` paces against it, and
-where the two disagree. Written after the v0.10.2 release, which gave
-`CrossrefClient` the same `min_interval = 0.1` default as `OpenAlexClient`.
+where the two disagree.
 
 ## What Crossref advertises
 

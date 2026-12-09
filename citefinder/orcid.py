@@ -81,9 +81,11 @@ def _trim_record(record: Any) -> Any:
 
     The rest (the biography, visibility and source blocks, dates) is never
     read, and the shared cache is replayed into memory on every CLI call.
+    Raises `ValueError` for a payload that is not a JSON object, so it is
+    never cached: every later check of the iD would read it back.
     """
     if not isinstance(record, dict):
-        return record
+        raise ValueError("ORCID answered with something that is not a record")
     name = record.get("name")
     others = (record.get("other-names") or {}).get("other-name") or []
     return {
@@ -212,7 +214,8 @@ class OrcidClient(CachedJsonClient):
         The record is cut to its names (`_trim_record`) before it is cached
         and returned. `orcid` is a bare iD or an `orcid.org` URL; every form
         shares one cache entry. The check digit is not checked here. `refresh`
-        fetches the record again in place of the cached one.
+        fetches the record again in place of the cached one. `ValueError`
+        when the API's answer is not a record; nothing is cached then.
         """
         url = self.personal_details_url(orcid)
         return self._get(url, refresh=refresh, trim=_trim_record)
@@ -308,15 +311,21 @@ def compare_names(name: str, names: OrcidNames) -> tuple[OrcidVerdict, str]:
 
     Judges the family name, since records split names in ways the fields do
     not promise: a whole name under given names, a middle name under family
-    name. `ok` when the two hold the same words however the record splits
-    them, or when the name's family name is in the record's and the names
-    match (`fragments.match_names`: any order, initials, a middle name on one
-    side), or match one of the record's other names. `name-partial` when the
-    family name matches and the rest differs, the family names share a word
-    and the given names agree, the family name is among the record's given
-    names, or an other name matches. A record
-    with no family name is `name-absent` when anything on it matches, and a
-    mismatch when nothing does.
+    name. In order:
+
+    - The name and the record's given and family names hold the same words,
+      however the record splits them (a whole name under given names
+      included): `ok`.
+    - The record has no family name: `name-absent` when it shows no name at
+      all, or when a given name or an other name matches; else a mismatch.
+    - The name's family name is in the record's, and the names match
+      (`fragments.match_names`: any order, initials, a middle name on one
+      side) or one of the record's other names does: `ok`.
+    - The family name matches and the rest differs, the family names share a
+      word and the given names agree, the family name is among the record's
+      given names, or an other name matches without the family name:
+      `name-partial`.
+    - Otherwise a mismatch.
     """
     ours = _tokens(name)
     family, given = _tokens(names.family), _tokens(names.given)
@@ -379,8 +388,12 @@ def verify_orcid(
     client = client if client is not None else OrcidClient()
     try:
         record = client.personal_details(bare, refresh=refresh)
-    except requests.RequestException as exc:
+    except (requests.RequestException, ValueError) as exc:
         return OrcidCheck(orcid, OrcidVerdict.ERROR, url, f"request failed: {exc}")
+    # A cache written before payloads were checked can hold one.
+    if record is not None and not isinstance(record, dict):
+        detail = "the cached record is not a record; fetch it again (refresh)"
+        return OrcidCheck(orcid, OrcidVerdict.ERROR, url, detail)
     if record is None:
         detail = "ORCID has no record for this iD"
         return OrcidCheck(orcid, OrcidVerdict.NOT_FOUND, url, detail)

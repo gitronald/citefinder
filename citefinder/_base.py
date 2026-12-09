@@ -136,7 +136,8 @@ class CachedJsonClient:
       retrying. The last `HTTPError` propagates.
     - `backoff_base` — first backoff step in seconds without a `Retry-After`;
       doubles each step, plus up to half a step of jitter.
-    - `max_wait` — ceiling on any single wait.
+    - `max_wait` — ceiling on any single wait before a retry. Pacing by
+      `min_interval` is not capped by it.
     - `min_interval` — minimum seconds between request starts. Cache hits are
       never paced.
 
@@ -151,6 +152,10 @@ class CachedJsonClient:
     # headers.
     rate_limit_key: str | None = None
     rate_limit_probe: str | None = None
+
+    # Lookups answered from the cache, for a run summary. On the class so a
+    # subclass that builds itself without this constructor still has one.
+    cache_hits: int = 0
 
     def __init__(
         self,
@@ -188,7 +193,9 @@ class CachedJsonClient:
         self.max_wait = max_wait
         self.min_interval = min_interval
         self.retries = 0  # retried requests so far
-        self.network_calls = 0  # requests that reached the network
+        # Fetches the cache did not answer. A fetch that is retried is one
+        # call here and one or more in `retries`.
+        self.network_calls = 0
         self._sleep = sleep
         self._monotonic = monotonic
         self._clock = clock
@@ -199,9 +206,6 @@ class CachedJsonClient:
         self.rate_limit: dict[str, Any] | None = self._load_rate_limit()
         self._rate_limit_persisted: dict[str, Any] | None = None
         self._rate_limit_persisted_at: float | None = None
-
-    def _cache_key(self, url: str) -> str:
-        return _strip_mailto(url)
 
     def _request_url(self, url: str) -> str:
         if not self.mailto:
@@ -307,11 +311,17 @@ class CachedJsonClient:
         """Fetch the quota headers on demand, and persist what comes back.
 
         Uses `rate_limit_probe`; the response body is discarded, not cached.
+        Returns the reading this probe took, or `None` when its response
+        carried no quota headers (an error included): the reading held from
+        before is left as it is and is not stored again under a new time.
         """
         if self.rate_limit_probe is None:
             return self.rate_limit
+        before = self.rate_limit
         self.network_calls += 1
         self._fetch(self._request_url(self.rate_limit_probe))
+        if self.rate_limit is before:
+            return None
         self._persist_rate_limit(force=True)
         return self.rate_limit
 
@@ -328,8 +338,10 @@ class CachedJsonClient:
         supersedes the older row. `trim` reduces a 2xx payload before it is
         cached, for a response that carries far more than its caller reads.
         """
-        cache_key = self._cache_key(url)
+        # The key drops `mailto` and nothing else; existing caches depend on it.
+        cache_key = _strip_mailto(url)
         if not refresh and self.cache is not None and cache_key in self.cache:
+            self.cache_hits += 1
             return self.cache.get(cache_key)
         self.network_calls += 1
         response = self._fetch(self._request_url(url))
@@ -351,3 +363,51 @@ class CachedJsonClient:
         to return plain dicts and lists.
         """
         return response.json()
+
+
+class AgentContactClient(CachedJsonClient):
+    """A client for a source with no polite-pool parameter.
+
+    `mailto` goes into the User-Agent (unless `user_agent` is given) and is
+    kept as `contact`; it is never sent as a query parameter, so cache keys
+    never carry it. `min_interval` defaults to the subclass's
+    `default_min_interval`.
+    """
+
+    default_min_interval: float = DEFAULT_MIN_INTERVAL
+
+    def __init__(
+        self,
+        cache: JsonlCache | LayeredCache | None = None,
+        cache_path: str | Path | None = None,
+        mailto: str | None = None,
+        user_agent: str | None = None,
+        timeout: float = DEFAULT_TIMEOUT,
+        max_retries: int = DEFAULT_MAX_RETRIES,
+        backoff_base: float = DEFAULT_BACKOFF_BASE,
+        max_wait: float = DEFAULT_MAX_WAIT,
+        min_interval: float | None = None,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] = time.time,
+        fallback_cache: str | Path | None = None,
+    ) -> None:
+        if min_interval is None:
+            min_interval = self.default_min_interval
+        super().__init__(
+            cache=cache,
+            cache_path=cache_path,
+            mailto=None,
+            user_agent=user_agent or _default_user_agent(mailto),
+            timeout=timeout,
+            max_retries=max_retries,
+            backoff_base=backoff_base,
+            max_wait=max_wait,
+            min_interval=min_interval,
+            sleep=sleep,
+            monotonic=monotonic,
+            clock=clock,
+            fallback_cache=fallback_cache,
+        )
+        self.contact = mailto

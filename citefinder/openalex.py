@@ -175,9 +175,13 @@ def cached_author_ids(rows: Iterable[CacheRow]) -> list[str]:
     most of them not the cited work. Authorships OpenAlex could not link to a
     profile carry no ID and are skipped, as is an `id` that is not an author's.
     """
+    return author_ids_on((row.get("key"), row.get("value")) for row in rows)
+
+
+def author_ids_on(works: Iterable[tuple[Any, Any]]) -> list[str]:
+    """`cached_author_ids` over `(cache key, value)` pairs."""
     seen: dict[str, None] = {}
-    for row in rows:
-        key, work = row.get("key"), row.get("value")
+    for key, work in works:
         if not isinstance(key, str) or not isinstance(work, dict):
             continue
         if not key.startswith(f"{OPENALEX_BASE}/works/"):

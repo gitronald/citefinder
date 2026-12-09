@@ -310,3 +310,16 @@ def test_loc_record_without_a_date_leaves_the_year_unconfirmed(
     assert record.title is not None and record.title.source == "loc"
     assert record.year == BookField("2025", "openlibrary:retailer")
     assert not record.confirmed
+
+
+def test_a_title_with_a_retailer_subtitle_is_not_offered_as_confirmed() -> None:
+    record = BookRecord(
+        isbn=ISBN,
+        title=BookField("Some Title", "loc"),
+        subtitle=BookField("A Retailer's Tagline", "openlibrary:retailer"),
+    )
+    for fields in ({}, {"title": "Another Book"}):
+        (suggestion,) = compare_book(record, fields)
+        assert suggestion["value"] == "Some Title: A Retailer's Tagline"
+        assert suggestion["source"] == "openlibrary:retailer"
+        assert suggestion["confirmed"] == "no"

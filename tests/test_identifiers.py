@@ -299,6 +299,35 @@ def test_not_applicable_becomes_none(
 
 
 @pytest.mark.parametrize("fn", ALL)
+@pytest.mark.parametrize("value", ["n/a/", "none/", "N/A /", "tbd//"])
+def test_not_applicable_with_a_trailing_slash_becomes_none(
+    fn: Callable[[str | None], str | None], value: str
+) -> None:
+    # Cleaned, each is a not-applicable token, not a handle called `none`.
+    assert fn(value) is None
+
+
+@pytest.mark.parametrize(
+    "fn",
+    [normalize_orcid, normalize_linkedin, normalize_bluesky, normalize_threads],
+)
+@pytest.mark.parametrize("value", ["none?x=1", "n/a#about"])
+def test_not_applicable_under_a_dropped_query_becomes_none(
+    fn: Callable[[str | None], str | None], value: str
+) -> None:
+    assert fn(value) is None
+
+
+@pytest.mark.parametrize("fn", ALL)
+@pytest.mark.parametrize("value", ["/", "#", "?x=1"])
+def test_a_value_that_cleans_to_nothing_is_returned_unchanged(
+    fn: Callable[[str | None], str | None], value: str
+) -> None:
+    # Not a not-applicable token, and nothing to parse: as typed.
+    assert fn(value) == value
+
+
+@pytest.mark.parametrize("fn", ALL)
 def test_canonical_values_are_fixed_points(
     fn: Callable[[str | None], str | None],
 ) -> None:
@@ -464,3 +493,51 @@ def test_misplaced_judges_only_urls_of_known_kinds(
     kind: str, value: str | None
 ) -> None:
     assert misplaced(kind, value) is None
+
+
+# --- a value that does not parse comes back as typed ------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kind", "value"),
+    [
+        # A query, a fragment, or a trailing slash on a value that is not the kind's.
+        ("linkedin", "https://example.org/people?id=62"),
+        ("bluesky", "https://example.org/people#jane"),
+        ("twitter", "https://example.org/jane/"),
+        ("threads", "https://example.org/jane/?tab=1"),
+        ("orcid", "https://example.org/jane/?tab=1"),
+        ("orcid", "#pending"),
+        ("linkedin", "?"),
+        ("website", "localhost/jane/"),
+        # Part of a longer text is not returned in place of the text.
+        ("linkedin", "see linkedin.com/company/example thanks"),
+        ("twitter", "X: not a handle at all"),
+        # A page on the service that is not a profile.
+        ("linkedin", "https://www.linkedin.com/company/example/"),
+        ("bluesky", "https://bsky.app/settings"),
+        # The service's name in another site's path is not its host.
+        ("linkedin", "https://example.org/archive/linkedin.com/in/jane"),
+        ("twitter", "https://example.org/x.com/jane"),
+        ("bluesky", "https://example.org/bsky.app/profile/jane"),
+        ("threads", "https://example.org/threads.net/@jane"),
+        ("linkedin", "see https://example.org/linkedin.com/in/jane"),
+        # Scholar: a `user` on another host, and one that is too long.
+        ("scholar", "https://example.org/citations?user=AbCdEfGhIjK_"),
+        ("scholar", "https://scholar.google.com/citations?user=AbCdEfGhIjK_XY"),
+    ],
+)
+def test_an_unparsed_value_is_returned_as_typed(kind: str, value: str) -> None:
+    assert normalize(kind, value) == value
+
+
+def test_a_host_with_a_port_is_still_the_service() -> None:
+    assert normalize_twitter("https://x.com:443/jane") == "https://x.com/jane"
+
+
+def test_scholar_is_read_from_inside_a_sentence() -> None:
+    text = "mine is scholar.google.com/citations?user=AbCdEfGhIjK_ thanks"
+    assert (
+        normalize_scholar(text)
+        == "https://scholar.google.com/citations?user=AbCdEfGhIjK_"
+    )

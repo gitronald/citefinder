@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`--no-fallback` to turn that off).
 - `OpenAlexAuthorProfile` in `citefinder.models`, with coverage from a survey
   of 531 profiles, and an `openalex-author` kind in `citefinder drift`.
-- The `use-citefinder` skill (now 1.2.0) documents the two commands in its
+- The `use-citefinder` skill documents the two commands in its
   `given-names` reference: when a profile is worth fetching, and that it
   informs a byline check and never rewrites a name by itself.
 - Fragmented author profiles. `citefinder author-fragments <id-or-orcid>`
@@ -51,7 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `OpenAlexAuthorSearchPage` in `citefinder.models`, an
   `openalex-author-search` kind in `citefinder drift`, and `AuthorWork`,
   `WorkAuthor`, and `openalex_to_author_work` in `citefinder.adapters`.
-- The `use-citefinder` skill (now 1.3.0) covers the fragment check in its
+- The `use-citefinder` skill covers the fragment check in its
   `given-names` reference: when to run it, how to read each verdict, and what
   it costs.
 - `citefinder build-bib <bib>` builds a `.bib` from cached Crossref and
@@ -78,7 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   often each rule fires on a build of 171 cached lookups, and the measured
   rate at which a name split from OpenAlex disagrees with Crossref's `family`
   (6 of 529 authors).
-- The `use-citefinder` skill (now 1.4.0) covers `build-bib` as a sixth core
+- The `use-citefinder` skill covers `build-bib` as a sixth core
   operation, with a `build-bib` reference for the labels and the corrections
   file.
 - `citefinder.identifiers`: canonical URL forms for the identifiers and
@@ -122,8 +122,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `min_interval`, and the ROR `client_id`), with `ORCID_*`, `ROR_*`, and
   `WIKIDATA_*` env names. A `client_id` is kept out of a project config, as
   an `api_key` is. The cache commands route the new sources' rows by host.
-- The `use-citefinder` skill (now 1.5.0) covers the people and organization
-  lookups as a seventh core operation.
+- The `use-citefinder` skill covers the people and organization lookups as a
+  seventh core operation. With the changes above and below, the skill is now
+  1.6.0.
 
 ### Changed
 
@@ -131,6 +132,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   URL or a `doi:` label to the bare DOI before the lookup, as `verify` does,
   so every spelling of a DOI shares one cache entry and `build-bib` finds it.
   A lookup cached earlier under a URL spelling is not reused.
+- **Breaking:** `verify` and `build-bib` no longer default to
+  `data/citefinder/` under the working directory. With no cache directory set
+  they exit 2 and name the ways to set one: `--cache-dir`,
+  `CITEFINDER_CACHE_DIR`, or `cache_dir` in a project config (`[tool.citefinder]`
+  in `pyproject.toml`, or a `citefinder.toml` where there is none) or the user
+  config. `cache_dir = "data/citefinder"` in a project config keeps the old
+  folder. `verify --out` still needs no root, and its fallback is then the
+  shared cache under `~/.cache/citefinder/`.
+- **Breaking:** each signal in `results.json` (and in `Result.signals`) holds
+  the record's value under `source`, where it was `crossref` whichever source
+  answered. A reader of `signals.<name>.crossref` needs the new key.
+- `verify` labels each entry `net`, `hit`, or `n/a` (no lookup was made), and
+  its summary counts the requests and cache hits that happened. It names the
+  cache file only when the run wrote one.
+- `citefinder config` lists every source and the root `verify` and
+  `build-bib` would use.
+- `cache merge` merges every source in one pass over the cache tree, not
+  one pass per source, and `authors-from-cache` reads its cache once.
+  `merge_sources` in `citefinder.cache` is the library form of that merge;
+  `strays` reads a shared file once more to count the rows a merge rehomes.
+- `LocClient` and `OpenLibraryClient` share `AgentContactClient`, and every
+  client counts `cache_hits`.
+
+### Fixed
+
+- `citefinder.identifiers` returned a changed value for input it could not
+  parse: a URL whose host only contained a known host's name, a Scholar URL
+  from another site, and a non-profile page on Bluesky, Threads, or X. Each
+  now comes back as typed.
+- `verify --books` suggested a chapter's book title under `title`, not
+  `booktitle`, and marked a title built from two sources as confirmed by the
+  stronger one. An entry with an `isbn` and an unparseable author is checked
+  by ISBN instead of failing.
+- `verify` raised on an OpenAlex author name that could not be parsed, and
+  compared a title OpenAlex stores under `display_name` alone as empty.
+- `author-fragments` compared ORCIDs as written, so one iD in two spellings
+  read as two people, and counted a record that lists both profiles as a
+  duplicate title.
+- `build-bib` put a `year` override's whole value in the citation key
+  (`Spring 2020`), where the key now takes its four digits, and let one
+  closing tag close every earlier opening span in a title, so title words
+  after an unclosed `<i>` could be removed as markup.
+- Cache maintenance: `cache stats` and `cache merge` no longer read
+  `provenance.jsonl` as a cache, `cache compact --write` refuses a file with
+  no readable cache rows instead of emptying it, and `cache merge` removes a
+  row from a shared file that holds only another source's rows. A row with a
+  non-string key is skipped with a warning, `cache stats` uses the winner
+  rule `cache merge` uses and counts quota snapshots apart from lookups, and
+  an atomic write uses a unique temporary file and cleans it up on failure.
+- `ratelimit` ignored `CROSSREF_MAILTO` and the configured retries and
+  pacing, and no longer stores a reading from a response with no rate-limit
+  headers. `isbn` passed Open Library's pacing settings to the Library of
+  Congress client.
+- A Library of Congress SRU diagnostic (a query the gateway could not run) is
+  an error, not a cached miss, and an ORCID payload that is not a record is
+  not cached.
+- `citefinder drift` chose a record's model by a substring of its key and
+  could miss undeclared keys in a union of record shapes.
+- The given-names recipe in the skill used a record a later cached 404 had
+  superseded, missed records only the shared cache held, and counted entries
+  it had not compared.
+- Documentation: OpenAlex's `mailto` is described as measured (no effect on
+  quota or cost), the `build-bib` lookup requirements and the `orcid` and
+  `person` descriptions match the code, and the merge instructions say which
+  appended rows a later merge recovers.
 
 ## [0.14.3] - 2026-11-13
 

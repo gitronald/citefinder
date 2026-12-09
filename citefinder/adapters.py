@@ -1,35 +1,51 @@
 """Adapters from source-specific JSON to the canonical `Work` shape.
 
-Everything that knows the Crossref or OpenAlex JSON shape lives here,
-including the `AuthorProfile` projection of an OpenAlex author record and the
-`AuthorWork` projection of a work in an author's works list.
+The projections a check reads live here: a Crossref or OpenAlex work as a
+`Work`, an OpenAlex author record as an `AuthorProfile`, and a work in an
+author's works list as an `AuthorWork`. The bib builder (`build.py`) reads
+the same records field by field, since it has to say where each value came
+from.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
-from bibtexparser.middlewares.names import parse_single_name_into_parts
+from bibtexparser.middlewares.names import InvalidNameError
 
-from citefinder.bib import normalize_doi
+from citefinder.bib import normalize_doi, person_surname
 from citefinder.models import CrossrefWork, OpenAlexAuthorProfile, OpenAlexWork
-from citefinder.signals import Work, strip_braces
+from citefinder.signals import Work
 
 # --- Crossref ---------------------------------------------------------------
 
 
-def _crossref_extract_year(work: CrossrefWork) -> int | None:
-    for k in ("published-print", "published-online", "issued", "created"):
-        block = work.get(k)
-        if not isinstance(block, dict):
+def crossref_years(work: CrossrefWork, keys: Iterable[str]) -> dict[str, int]:
+    """The year each of the date fields `keys` carries, for those that carry one.
+
+    In the order of `keys`, so the first entry is the caller's first choice.
+    """
+    record: dict[str, Any] = dict(work)
+    years: dict[str, int] = {}
+    for key in keys:
+        block = record.get(key)
+        parts: Any = block.get("date-parts") if isinstance(block, dict) else None
+        try:
+            # `[[None]]` on an undated work, `[]` or nothing on a sparse one.
+            years[key] = int(parts[0][0])
+        except (TypeError, ValueError, IndexError, KeyError):
             continue
-        dp = block.get("date-parts") or [[]]
-        if dp and dp[0] and dp[0][0] is not None:
-            try:
-                return int(dp[0][0])
-            except (TypeError, ValueError):
-                pass
-    return None
+    return years
+
+
+# A check against a bib prefers the print year, then the online one.
+_VERIFY_YEAR_KEYS = ("published-print", "published-online", "issued", "created")
+
+
+def _crossref_extract_year(work: CrossrefWork) -> int | None:
+    return next(iter(crossref_years(work, _VERIFY_YEAR_KEYS).values()), None)
 
 
 def crossref_full_title(work: CrossrefWork) -> str | None:
@@ -74,18 +90,27 @@ def crossref_to_work(message: CrossrefWork | None) -> Work | None:
 def _openalex_surname(display_name: str) -> str:
     """Extract a surname from OpenAlex's `display_name` ("Arnout van de Rijt").
 
-    Uses the same von+last parsing as `first_author_surname`.
+    Uses the same von+last parsing as `first_author_surname`. A name the
+    parser refuses (a trailing comma) gives `""`: the surname is then unknown
+    and the other signals still decide, where raising would end the run.
     """
     name = (display_name or "").strip()
     if not name:
         return ""
-    parts = parse_single_name_into_parts(name)
-    return strip_braces(" ".join(parts.von + parts.last)).strip()
+    try:
+        return person_surname(name)
+    except InvalidNameError:
+        return ""
 
 
 def openalex_doi(doi_url: str | None) -> str:
     """Bare DOI from OpenAlex's `https://doi.org/...` form."""
     return normalize_doi(doi_url) if doi_url else ""
+
+
+def openalex_title(work: OpenAlexWork) -> str | None:
+    """A work's title: `display_name`, or `title` on a record without one."""
+    return work.get("display_name") or work.get("title")
 
 
 def openalex_to_work(message: OpenAlexWork | None) -> Work | None:
@@ -108,7 +133,7 @@ def openalex_to_work(message: OpenAlexWork | None) -> Work | None:
         container_names.append(host["display_name"])
     year = message.get("publication_year")
     return Work(
-        title=message.get("display_name") or message.get("title"),
+        title=openalex_title(message),
         year=int(year) if isinstance(year, int) else None,
         first_author_surname=first_author or None,
         container_names=container_names,

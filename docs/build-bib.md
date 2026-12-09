@@ -10,7 +10,7 @@ with where it came from and whether it was copied or guessed.
 Only the bib belongs in a project's repository. The rest sits under the cache
 root, in the directory `verify` already uses for that bib
 (`<root>/<bib-dir>[-<bib-stem>]/`, with no stem suffix for `refs.bib`). For a
-bib at `reports/background/refs.bib` and the default root:
+bib at `reports/background/refs.bib` and `data/citefinder` as the root:
 
 ```
 data/citefinder/crossref.jsonl                  # records, shared by every bib
@@ -26,19 +26,22 @@ lines and lines starting with `#` are skipped, and a repeated DOI is read
 once.
 
 ```bash
-# Cache each DOI's lookup in both sources, into the build's root
+# Cache each DOI's lookup in both sources, into the build's root,
+# skipping the blank and comment lines the build skips
+grep -v -e '^[[:space:]]*$' -e '^[[:space:]]*#' data/citefinder/background/dois.txt |
 while read -r doi; do
   citefinder crossref doi "$doi" --cache-dir data/citefinder > /dev/null
   citefinder doi "$doi" --cache-dir data/citefinder > /dev/null
-done < data/citefinder/background/dois.txt
+done
 
-citefinder build-bib reports/background/refs.bib
-citefinder build-bib reports/background/refs.bib --strict   # fail on any guess
+citefinder build-bib reports/background/refs.bib --cache-dir data/citefinder
+citefinder build-bib reports/background/refs.bib --cache-dir data/citefinder --strict   # fail on any guess
 ```
 
-The lookup commands default to `~/.cache/citefinder`, so pass `--cache-dir`
-(or set `cache_dir` in a project config) to put the records where the build
-reads them. A lookup that finds nothing prints `not found` and exits 1; the
+The lookup commands default to `~/.cache/citefinder` and `build-bib` has no
+default root, so pass `--cache-dir` to both (or set `cache_dir` in a project
+config once) to put the records where the build reads them. A lookup that
+finds nothing prints `not found` and exits 1; the
 404 is cached all the same, which is what the build needs. `crossref doi`
 skips a DataCite DOI with a note and caches nothing, which the build expects.
 
@@ -59,7 +62,7 @@ where it does not, or where Crossref's record lacks the field.
 
 | Bib field | Crossref | OpenAlex | Rule |
 | --- | --- | --- | --- |
-| key | | | first author's family name, year, first title word that is not a stopword |
+| key | | | first author's family name, year (its four digits, when an override set more than a number), first title word that is not a stopword |
 | entry type | `type` | `type` | mapped to a BibTeX type |
 | `author` | `author[]`: `family`, `given`, `suffix`, or `name` | `authorships[]`: `raw_author_name`, else `author.display_name` | `Family, Given`, joined with ` and ` |
 | `title` | `title[0]`, `subtitle[0]` | `title`, else `display_name` | joined with `: `, written in double braces |
@@ -107,7 +110,7 @@ except for the name split, which was checked against Crossref.
 | `author` | Always from OpenAlex, which gives one name string per author. The string is split by BibTeX's own rules: the last word is the family name, with any lower-case particles before it. | Wrong for 6 of 529 authors (1.1%), in 6 of 135 works (4.4%) |
 | entry type | Always from OpenAlex, whose `article` covers journal articles and conference papers alike. From Crossref, only for a type with no BibTeX counterpart, which becomes `misc`. | 3 of 135 Crossref records, all 36 OpenAlex ones |
 | `year` | The record's date fields disagree, most often a print year after the online year, and the print year is chosen. Also when only the deposit date carries a year. | 19 of 135 Crossref records (14%) |
-| `title` | The title is in capitals and its case is restored. Also when it carries a span between `<` and `>` that it never closes, as in `p<n ... n>p`: the span may be the title's own words, so it is left in place. | 4 of 135 in capitals. An unclosed span was not counted on that build; a separate check of 224 cached titles found none |
+| `title` | The title is in capitals and its case is restored. Also when it carries a span between `<` and `>` that it never closes, as in `p<n ... n>p`: the span may be the title's own words, so it is left in place. One closing tag closes one opening span, so in `<i>a</i> and <i> b` the second `<i>` is left too. | 4 of 135 in capitals. An unclosed span was not counted on that build; a separate check of 224 cached titles found none |
 | `journal` | Crossref has no record and the DOI has a DataCite prefix: the journal is the repository's name (`arXiv`, `Zenodo`). | 26 of the 36 OpenAlex-only entries |
 | `number` | The issue label reads as a date (a month, a season, the work's year) and is dropped. | 0 of 135 |
 | `doi` | The record carries a different DOI from the one looked up, such as a previous version's. The DOI looked up is kept. | 10 of 171 |

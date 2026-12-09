@@ -8,20 +8,9 @@ requests are paced at one per second.
 from __future__ import annotations
 
 import re
-import time
-from collections.abc import Callable
-from pathlib import Path
 from urllib.parse import urlencode
 
-from citefinder._base import (
-    DEFAULT_BACKOFF_BASE,
-    DEFAULT_MAX_RETRIES,
-    DEFAULT_MAX_WAIT,
-    DEFAULT_TIMEOUT,
-    CachedJsonClient,
-    _default_user_agent,
-)
-from citefinder.cache import JsonlCache, LayeredCache
+from citefinder._base import AgentContactClient
 from citefinder.models import OpenLibraryAuthor, OpenLibraryDoc, OpenLibraryEdition
 
 OPENLIBRARY_BASE = "https://openlibrary.org"
@@ -67,48 +56,14 @@ def retailer_only(source_records: list[str] | None) -> bool:
     )
 
 
-class OpenLibraryClient(CachedJsonClient):
+class OpenLibraryClient(AgentContactClient):
     """Open Library lookups, paced to one request per second.
 
     `mailto` is appended to the User-Agent, not sent as a query parameter,
     so cache keys never carry it.
     """
 
-    def __init__(
-        self,
-        cache: JsonlCache | LayeredCache | None = None,
-        cache_path: str | Path | None = None,
-        mailto: str | None = None,
-        user_agent: str | None = None,
-        timeout: float = DEFAULT_TIMEOUT,
-        max_retries: int = DEFAULT_MAX_RETRIES,
-        backoff_base: float = DEFAULT_BACKOFF_BASE,
-        max_wait: float = DEFAULT_MAX_WAIT,
-        min_interval: float = OPENLIBRARY_MIN_INTERVAL,
-        *,
-        sleep: Callable[[float], None] = time.sleep,
-        monotonic: Callable[[], float] = time.monotonic,
-        clock: Callable[[], float] = time.time,
-        fallback_cache: str | Path | None = None,
-    ) -> None:
-        if user_agent is None:
-            user_agent = _default_user_agent(mailto)
-        super().__init__(
-            cache=cache,
-            cache_path=cache_path,
-            mailto=None,
-            user_agent=user_agent,
-            timeout=timeout,
-            max_retries=max_retries,
-            backoff_base=backoff_base,
-            max_wait=max_wait,
-            min_interval=min_interval,
-            sleep=sleep,
-            monotonic=monotonic,
-            clock=clock,
-            fallback_cache=fallback_cache,
-        )
-        self.contact = mailto
+    default_min_interval = OPENLIBRARY_MIN_INTERVAL
 
     @staticmethod
     def isbn_url(isbn: str) -> str:

@@ -436,10 +436,7 @@ def test_config_names_the_source_of_each_value(tmp_path: Path, monkeypatch) -> N
     assert rows["crossref.min_interval"] == ("default", "0.34")
     assert f"openalex cache:     {project_dir / 'data' / 'openalex.jsonl'}" in out
     assert f"crossref cache:     {project_dir / 'data' / 'crossref.jsonl'}" in out
-    assert (
-        f"verify output:   {project_dir / 'data'}/<bib-dir>[-<bib-stem>]/<source>/"
-        in out
-    )
+    assert f"bib files:          {project_dir / 'data'}/<bib-dir>[-<bib-stem>]/" in out
 
 
 def test_config_with_nothing_set_reports_defaults(tmp_path: Path, monkeypatch) -> None:
@@ -458,10 +455,7 @@ def test_config_with_nothing_set_reports_defaults(tmp_path: Path, monkeypatch) -
     assert rows["openalex.min_interval"] == ("default", "0.1")
     assert rows["crossref.min_interval"] == ("default", "1.0")
     assert f"openalex cache:     {default_cache_dir() / 'openalex.jsonl'}" in out
-    assert (
-        f"verify output:   {tmp_path / 'data' / 'citefinder'}/<bib-dir>[-<bib-stem>]/"
-        in out
-    )
+    assert "bib files:          (none: verify and build-bib need a cache_dir)" in out
 
 
 def test_config_reports_a_cache_dir_flag_anchored_to_cwd(
@@ -475,7 +469,7 @@ def test_config_reports_a_cache_dir_flag_anchored_to_cwd(
     rows = config_rows(result.output)
     assert rows["cache_dir"] == ("flag", str(tmp_path / "caches"))
     assert (
-        f"verify output:   {tmp_path / 'caches'}/<bib-dir>[-<bib-stem>]/<source>/"
+        f"bib files:          {tmp_path / 'caches'}/<bib-dir>[-<bib-stem>]/"
         in result.output
     )
 
@@ -483,17 +477,13 @@ def test_config_reports_a_cache_dir_flag_anchored_to_cwd(
 def test_config_verify_output_is_where_verify_writes(
     tmp_path: Path, captured, write_bib
 ) -> None:
-    """The output path `config` prints is the one `verify` writes to."""
+    """The bib folder `config` prints is the one `verify` writes under."""
     write_project_config(tmp_path, 'cache_dir = "caches"\n')
     _load_configs()
     shown = runner.invoke(app, ["config"]).output
-    line = next(ln for ln in shown.splitlines() if ln.startswith("verify output:"))
+    line = next(ln for ln in shown.splitlines() if ln.startswith("bib files:"))
     template = line.split(":", 1)[1].strip()
-    expected = Path(
-        template.replace("<bib-dir>[-<bib-stem>]", "paper").replace(
-            "<source>", "openalex"
-        )
-    )
+    expected = Path(template.replace("<bib-dir>[-<bib-stem>]", "paper")) / "openalex"
 
     bib = write_bib(tmp_path / "paper")
     result = runner.invoke(app, ["verify", str(bib)])

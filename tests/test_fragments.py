@@ -275,6 +275,19 @@ def test_assess_settles_on_an_orcid_without_works() -> None:
     assert assess(anchor, _candidate()).verdict is Verdict.UNCHECKED
 
 
+def test_an_orcid_that_is_not_an_id_settles_nothing() -> None:
+    # Two different URLs ending in `/` once compared equal on their last part.
+    anchor = Anchor(
+        _profile("Jane Q. Doe", orcid="https://orcid.org/0000-0002-1825-0097/")
+    )
+    other = assess(anchor, _candidate(orcid="https://orcid.org/0000-0001-0000-0000/"))
+    assert (other.verdict, other.reason) == (Verdict.DIFFERENT, "different ORCID")
+    same = assess(anchor, _candidate(orcid="orcid.org/0000-0002-1825-0097"))
+    assert (same.verdict, same.reason) == (Verdict.LIKELY_FRAGMENT, "same ORCID")
+    unreadable = assess(anchor, _candidate(orcid="https://orcid.org/"))
+    assert unreadable.verdict is Verdict.UNCHECKED
+
+
 def test_the_same_orcid_outranks_a_name_that_does_not_match() -> None:
     anchor = Anchor(_profile("Jane Q. Doe", orcid=ANCHOR_ORCID))
     # A conflicting initial fails the name gate; the ORCID is the same person's.
@@ -341,6 +354,21 @@ def test_a_record_listing_both_profiles_is_set_aside(anchor: Anchor) -> None:
     assert result.duplicate_titles == []
     assert result.shared_coauthors == []
     assert (result.verdict, result.reason) == (Verdict.POSSIBLE, "no works to compare")
+
+
+def test_a_record_naming_the_anchor_is_set_aside_when_it_was_not_read(
+    anchor: Anchor,
+) -> None:
+    # Past the anchor's pages read, so its ID is unknown; its authors still
+    # name the anchor's profile beside the candidate's.
+    work = _work(
+        "Another paper entirely", 2013, "Sam Lee", id="https://openalex.org/W99"
+    )
+    work.authors.append(WorkAuthor(id=ANCHOR_ID, names=["Jane Q. Doe"]))
+    result = assess(anchor, _candidate(), [work])
+    assert result.shared_works == ["https://openalex.org/W99"]
+    assert result.shared_coauthors == []
+    assert result.verdict is not Verdict.LIKELY_FRAGMENT
 
 
 def test_one_shared_coauthor_is_enough_with_a_strong_name_match(

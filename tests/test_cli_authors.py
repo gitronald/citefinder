@@ -142,6 +142,18 @@ def _no_network(monkeypatch) -> None:
     monkeypatch.setattr("requests.Session.get", get)
 
 
+def test_a_lookup_superseded_by_a_404_contributes_no_author(
+    run_cache: Path, api: Callable[..., list[str]]
+) -> None:
+    # The cache answers `10.1/b` with the 404 now, so its authors are not the
+    # cited work's.
+    JsonlCache(run_cache).put(f"{API}/works/doi:10.1/b", None)
+    calls = api()
+    result = runner.invoke(app, ["authors-from-cache", str(run_cache)])
+    assert result.exit_code == 0, result.output
+    assert sorted(calls) == ["A1", "A2"]
+
+
 def test_authors_from_cache_prints_one_row_per_distinct_author(
     run_cache: Path, api: Callable[..., list[str]]
 ) -> None:

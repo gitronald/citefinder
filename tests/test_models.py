@@ -283,6 +283,13 @@ def test_envelope_and_search_page_shapes() -> None:
         "facets": {},
     }
     assert undeclared_keys(search, CrossrefSearchMessage) == []
+    # A search inside its envelope is measured as a search, not as a work.
+    wrapped: dict[str, Any] = {
+        "status": "ok",
+        "message-type": "work-list",
+        "message": {**search, "items": [{**CROSSREF_WORK, "novel": 1}]},
+    }
+    assert undeclared_keys(wrapped, CrossrefEnvelope) == ["message.items[].novel"]
     page: OpenAlexSearchPage = {
         "meta": {"count": 1, "page": 1, "per_page": 3, "db_response_time_ms": 10},
         "results": [OPENALEX_WORK],
@@ -404,3 +411,20 @@ def test_cache_drift_routes_authors_by_path_not_by_text_in_the_key() -> None:
         },
     ]
     assert cache_drift(rows) == {"openalex-work": (1, {}), "openalex-search": (1, {})}
+
+
+def test_drift_routes_by_the_parsed_host_and_path() -> None:
+    def kinds(key: str) -> list[str]:
+        row: CacheRow = {"key": key, "value": {"message": {}}, "ts": 0.0}
+        return list(cache_drift([row]))
+
+    # A host in any case is the API's.
+    assert kinds("https://API.Crossref.org/works/10.1/x") == ["crossref-work"]
+    assert kinds("https://API.OPENALEX.ORG/works?search=x") == ["openalex-search"]
+    # A host that only mentions the API, or carries it in the path, is not.
+    assert kinds("https://api.crossref.org.example.test/works/10.1/x") == []
+    assert kinds("https://example.org/api.openalex.org/works/W1") == []
+    # `/works?` inside a DOI does not make a lookup a search.
+    assert kinds("https://api.crossref.org/works/10.1/works?x") == ["crossref-work"]
+    assert kinds("https://api.crossref.org/members/1") == []
+    assert kinds("https://[not-an-address/works/1") == []

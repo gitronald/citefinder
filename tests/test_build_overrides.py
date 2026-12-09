@@ -281,3 +281,11 @@ def test_two_entries_overridden_to_one_key_are_refused() -> None:
         apply_overrides(entry, [Override(entry.doi, "key", "doe2021", "r")])
     with pytest.raises(ValueError, match="'doe2021' is set for more than one entry"):
         assign_keys(entries)
+
+
+def test_a_year_override_with_a_space_still_gives_a_valid_key() -> None:
+    entry = corrected(
+        Override(DOI, "year", "Spring 2020", "the issue is dated by season")
+    )
+    assert entry.value("year") == "Spring 2020"
+    assert entry.key == "doe2020study"
