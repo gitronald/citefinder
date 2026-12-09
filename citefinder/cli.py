@@ -571,6 +571,44 @@ def _bib_dir(bib_file: Path, cache_dir: Path | None, also: str = "") -> Path:
     return _bib_root(cache_dir, also) / name
 
 
+# Names the bib a folder under the cache root belongs to.
+_BIB_OWNER_NAME = ".citefinder-bib"
+
+
+def _check_bib_owner(side: Path, bib_file: Path) -> None:
+    """Exit 1 when `side` holds another bib's files.
+
+    The folder is named for the bib's parent directory alone, so two bibs in
+    same-named directories resolve to one folder under a shared root; the
+    second would overwrite the first's results and build from its DOI list.
+    A folder with no owner recorded, or whose owner is gone (a moved
+    project), is free to take.
+    """
+    try:
+        recorded = (side / _BIB_OWNER_NAME).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return
+    bib = _bib_path(bib_file)
+    if not recorded or Path(recorded) == bib or not Path(recorded).exists():
+        return
+    typer.echo(
+        f"Error: {side} holds the files of another bib:\n"
+        f"  {recorded}\n"
+        f"{bib} resolves to the same folder, which is named for the bib's "
+        "directory alone.\n"
+        "Give one of them its own cache directory (--cache-dir, or `cache_dir` "
+        "in a citefinder.toml beside it).",
+        err=True,
+    )
+    raise typer.Exit(code=1)
+
+
+def _record_bib_owner(side: Path, bib_file: Path) -> None:
+    """Record `bib_file` as the owner of `side`, for `_check_bib_owner`."""
+    side.mkdir(parents=True, exist_ok=True)
+    (side / _BIB_OWNER_NAME).write_text(f"{_bib_path(bib_file)}\n", encoding="utf-8")
+
+
 def _require_file(path: Path, label: str = "", code: int = 1) -> None:
     """Exit unless `path` is a file; `label` names the flag it came from."""
     if not path.is_file():
@@ -1434,7 +1472,10 @@ def verify(
         out_dir = _anchor_or_exit(out, Path.cwd())
     else:
         also = ", or name this run's output folder with --out"
-        out_dir = _bib_dir(bib_file, cache_dir, also) / source
+        side = _bib_dir(bib_file, cache_dir, also)
+        _check_bib_owner(side, bib_file)
+        _record_bib_owner(side, bib_file)
+        out_dir = side / source
     out_dir.mkdir(parents=True, exist_ok=True)
 
     cache_path = resolve_cache_path(source, out_dir)
@@ -1571,6 +1612,7 @@ def build_bib_cmd(
     labeled `override` on the next build.
     """
     side = _bib_dir(bib_file, cache_dir)
+    _check_bib_owner(side, bib_file)
     root = _bib_root(cache_dir)
     dois_path = dois if dois is not None else side / "dois.txt"
     if not dois_path.is_file():
@@ -1644,7 +1686,7 @@ def build_bib_cmd(
 
     bib_file.parent.mkdir(parents=True, exist_ok=True)
     bib_file.write_text(render_bib(build.entries), encoding="utf-8")
-    side.mkdir(parents=True, exist_ok=True)
+    _record_bib_owner(side, bib_file)
     provenance = side / "provenance.jsonl"
     provenance.write_text(
         "".join(

@@ -96,6 +96,62 @@ def test_verify_keeps_same_named_bibs_in_sibling_directories_apart(
     assert not (caches / "extra").exists()
 
 
+def test_a_second_bib_resolving_to_the_same_folder_is_refused(
+    tmp_path: Path, captured, write_bib
+) -> None:
+    """Two `paper/refs.bib` under one root would share every file."""
+    caches = tmp_path / "caches"
+    first = write_bib(tmp_path / "a" / "paper")
+    second = write_bib(tmp_path / "b" / "paper")
+    args = ["--cache-dir", str(caches)]
+    assert runner.invoke(app, ["verify", str(first), *args]).exit_code == 0
+    results = caches / "paper" / "openalex" / "results.json"
+    before = results.read_text()
+
+    result = runner.invoke(app, ["verify", str(second), *args])
+
+    assert result.exit_code == 1
+    assert str(first) in result.output and str(second) in result.output
+    assert results.read_text() == before
+    # The owner runs again, and `--out` serves the other.
+    assert runner.invoke(app, ["verify", str(first), *args]).exit_code == 0
+    out = ["--out", str(tmp_path / "run")]
+    assert runner.invoke(app, ["verify", str(second), *args, *out]).exit_code == 0
+
+
+def test_a_folder_whose_bib_is_gone_is_taken_over(
+    tmp_path: Path, captured, write_bib
+) -> None:
+    """A moved project keeps its folder."""
+    caches = tmp_path / "caches"
+    first = write_bib(tmp_path / "a" / "paper")
+    args = ["--cache-dir", str(caches)]
+    assert runner.invoke(app, ["verify", str(first), *args]).exit_code == 0
+    moved = tmp_path / "b" / "paper"
+    moved.parent.mkdir()
+    first.parent.rename(moved)
+
+    result = runner.invoke(app, ["verify", str(moved / "refs.bib"), *args])
+
+    assert result.exit_code == 0, result.output
+    owner = (caches / "paper" / ".citefinder-bib").read_text().strip()
+    assert owner == str(moved / "refs.bib")
+
+
+def test_a_folder_with_no_owner_recorded_is_adopted(
+    tmp_path: Path, captured, write_bib
+) -> None:
+    """A folder an earlier version made keeps resolving."""
+    caches = tmp_path / "caches"
+    (caches / "paper" / "openalex").mkdir(parents=True)
+    bib = write_bib(tmp_path / "paper")
+
+    result = runner.invoke(app, ["verify", str(bib), "--cache-dir", str(caches)])
+
+    assert result.exit_code == 0, result.output
+    assert (caches / "paper" / ".citefinder-bib").read_text().strip() == str(bib)
+
+
 def test_verify_anchors_a_relative_bib_path_before_naming_its_directory(
     tmp_path: Path, monkeypatch, captured, write_bib
 ) -> None:
