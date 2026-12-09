@@ -1,10 +1,10 @@
 ---
 id: 25
 slug: package-review-fixes
-status: active
+status: done
 branch: feature/025-package-review-fixes
 created: 2026-12-09T12:21:35-08:00
-concluded:
+concluded: 2026-12-09T14:22:11-08:00
 pr: https://github.com/gitronald/citefinder/pull/104
 ---
 
@@ -164,3 +164,29 @@ Finding numbers below are `pass.finding` (2.1 is pass 2, finding 1).
   - Conscious no-ops: `normalize_scholar` parses its host inline with no port check, and `_host_kind` accepts any host that starts with `scholar.google.` (older than this branch; moving it onto `_after_host` needs a host pattern for the regional hosts). The first branch of `compare_book` labels a title-plus-subtitle suggestion by the subtitle's source alone (not touched here, and the pairing it needs does not come out of the merge order). `build.py` reads an OpenAlex title as `title` then `display_name`, the adapters the other way (both older than this branch; 2.7 covered search and the adapter).
   - Rejected: an SRU diagnostic ending `isbn` in a traceback (every failed request there does), the umask read in `write_records` (no threads in the package), `build_title_query` without a caller (decision 6), and two repeated reads that cost under a microsecond.
   - The review was posted on the PR.
+
+## Retrospective
+
+- All 62 findings held when checked against the code, so the "skip what does
+  not hold" path of decision 2 was never used. A review that reads the code
+  without running it was reliable here; the cost was in the fixes, not in
+  sorting true findings from false ones.
+- Decision 4 (the owner marker) was built, reviewed, and then removed the same
+  day: recording a bib's absolute path does nothing for a collaborator on a
+  shared root and puts a home-directory path there. The question it answered
+  (what names a bib's folder) was a design question and went to plan 026. A
+  fix that needs a new file on disk is a sign the finding wants its own plan.
+- Two changes came from the owner after the work was marked implemented and
+  were not in the review at all: the `crossref` key renamed to `source`, and
+  the cache-root guidance leading with `pyproject.toml`. One branch for 62
+  findings made room for them, and also made a diff of about 2,000 lines that
+  no single reading covers.
+- The gate before the merge found a regression in a fix: 2.1 stopped
+  `identifiers.py` from changing values it cannot parse, and in doing so let
+  `none/` through as a handle. The fix's own tests covered the tokens as
+  typed only. A fix that moves a check earlier or later needs a test for the
+  inputs the old position caught.
+- Left open, with no plan that owns them: the Scholar host match by prefix,
+  the source label on a title-plus-subtitle suggestion, and the two orders in
+  which an OpenAlex title is read. Each is older than this branch and is
+  described in the final Log entry.
