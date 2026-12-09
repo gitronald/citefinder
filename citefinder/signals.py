@@ -253,15 +253,14 @@ def check_author(bib_surname: str | None, work_surname: str | None) -> dict[str,
     return {"verdict": v, "bib": bib_surname, "crossref": work_surname}
 
 
-def _container_token_match(a: str, b: str, min_prefix: int = 4) -> bool:
-    """Tokens match if equal, or one is a prefix (>= `min_prefix` chars) of the other.
+def _container_token_match(a: str, b: str) -> bool:
+    """Whether one token is a prefix, four characters or longer, of the other.
 
-    Catches abbreviations such as `proc` and `proceedings`.
+    Catches abbreviations such as `proc` and `proceedings`. Equal tokens are
+    paired before this is asked.
     """
-    if a == b:
-        return True
     short, long_ = (a, b) if len(a) <= len(b) else (b, a)
-    return len(short) >= min_prefix and long_.startswith(short)
+    return len(short) >= 4 and long_.startswith(short)
 
 
 def container_similarity(a: str, b: str) -> float:
