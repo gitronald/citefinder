@@ -73,6 +73,34 @@ __all__ = [
 # field: `record_names` reads four paths and tolerates any of them missing.
 OrcidRecord = dict[str, Any]
 
+_NAME_KEYS = ("given-names", "family-name", "credit-name")
+
+
+def _trim_record(record: Any) -> Any:
+    """A personal-details payload cut to the four paths `record_names` reads.
+
+    The rest (the biography, visibility and source blocks, dates) is never
+    read, and the shared cache is replayed into memory on every CLI call.
+    """
+    if not isinstance(record, dict):
+        return record
+    name = record.get("name")
+    others = (record.get("other-names") or {}).get("other-name") or []
+    return {
+        "name": (
+            {key: name.get(key) for key in _NAME_KEYS}
+            if isinstance(name, dict)
+            else None
+        ),
+        "other-names": {
+            "other-name": [
+                {"content": entry.get("content")}
+                for entry in others
+                if isinstance(entry, dict)
+            ]
+        },
+    }
+
 
 class OrcidVerdict(StrEnum):
     """What a check found, most actionable first."""
@@ -181,11 +209,13 @@ class OrcidClient(CachedJsonClient):
     ) -> OrcidRecord | None:
         """The public personal-details record for `orcid`, or `None` on a 404.
 
-        `orcid` is a bare iD or an `orcid.org` URL; every form shares one cache
-        entry. The check digit is not checked here. `refresh` fetches the
-        record again in place of the cached one.
+        The record is cut to its names (`_trim_record`) before it is cached
+        and returned. `orcid` is a bare iD or an `orcid.org` URL; every form
+        shares one cache entry. The check digit is not checked here. `refresh`
+        fetches the record again in place of the cached one.
         """
-        return self._get(self.personal_details_url(orcid), refresh=refresh)
+        url = self.personal_details_url(orcid)
+        return self._get(url, refresh=refresh, trim=_trim_record)
 
 
 # --- names --------------------------------------------------------------------

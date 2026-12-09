@@ -146,7 +146,8 @@ def _trim_page(page: RorPage) -> RorPage:
 
     A whole organization record carries relationships, every external id,
     and admin dates; a page of them runs to tens of kilobytes. Of the
-    external ids only Wikidata's is kept.
+    external ids only Wikidata's is kept, and of the locations only the
+    first one's country.
     """
     items = []
     for item in page.get("items") or []:
@@ -158,8 +159,14 @@ def _trim_page(page: RorPage) -> RorPage:
             if isinstance(ext, dict) and ext.get("type") == "wikidata"
         ]
         slim["locations"] = [
-            {"geonames_details": loc.get("geonames_details") or {}}
-            for loc in org.get("locations") or []
+            {
+                "geonames_details": {
+                    key: geo[key]
+                    for key in ("country_name", "country_code")
+                    if key in (geo := loc.get("geonames_details") or {})
+                }
+            }
+            for loc in (org.get("locations") or [])[:1]
             if isinstance(loc, dict)
         ]
         kept = ("score", "chosen", "matching_type", "substring")

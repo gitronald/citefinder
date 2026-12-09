@@ -56,7 +56,6 @@ ROR_PAGE: dict[str, Any] = {
                         "geonames_details": {
                             "country_code": "US",
                             "country_name": "United States",
-                            "name": "Stanford",
                         }
                     }
                 ],
@@ -95,7 +94,6 @@ ROR_PAGE: dict[str, Any] = {
                         "geonames_details": {
                             "country_code": "IN",
                             "country_name": "India",
-                            "name": "Rajkot",
                         }
                     }
                 ],

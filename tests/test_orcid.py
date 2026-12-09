@@ -50,6 +50,13 @@ CARBERRY_RECORD: dict[str, Any] = {
 }
 
 
+CARBERRY_NAMES = OrcidNames(
+    given="Josiah",
+    family="Carberry",
+    other=["Josiah Stinkney Carberry", "J. Carberry", "J. S. Carberry"],
+)
+
+
 def record(
     given: str | None = None,
     family: str | None = None,
@@ -96,10 +103,54 @@ def test_every_form_of_an_id_shares_one_cache_entry(
     orcid, session = client
     session.get.return_value = mock_response(200, CARBERRY_RECORD)
     for form in (CARBERRY, f"https://orcid.org/{CARBERRY}", CARBERRY.replace("-", "")):
-        assert orcid.personal_details(form) == CARBERRY_RECORD
+        assert record_names(orcid.personal_details(form) or {}) == CARBERRY_NAMES
     assert session.get.call_count == 1
     assert session.get.call_args.args[0] == CARBERRY_URL
     assert orcid.network_calls == 1
+
+
+def test_the_cached_record_is_cut_to_its_names(
+    client: tuple[OrcidClient, MagicMock], mock_response
+) -> None:
+    orcid, session = client
+    bulky = {
+        **CARBERRY_RECORD,
+        "biography": {"content": "A long biography.", "visibility": "public"},
+        "last-modified-date": {"value": 1},
+    }
+    session.get.return_value = mock_response(200, bulky)
+    orcid.personal_details(CARBERRY)
+    assert orcid.cache is not None
+    stored = orcid.cache.get(CARBERRY_URL)
+    assert stored is not None
+    assert stored == {
+        "name": {
+            "given-names": {"value": "Josiah"},
+            "family-name": {"value": "Carberry"},
+            "credit-name": None,
+        },
+        "other-names": {
+            "other-name": [
+                {"content": "Josiah Stinkney Carberry"},
+                {"content": "J. Carberry"},
+                {"content": "J. S. Carberry"},
+            ]
+        },
+    }
+    assert record_names(stored) == CARBERRY_NAMES
+
+
+def test_a_private_or_malformed_record_survives_the_trim(
+    client: tuple[OrcidClient, MagicMock], mock_response
+) -> None:
+    orcid, session = client
+    session.get.return_value = mock_response(
+        200, {"name": None, "other-names": {"other-name": ["not an entry"]}}
+    )
+    stored = orcid.personal_details(CARBERRY)
+    assert stored == {"name": None, "other-names": {"other-name": []}}
+    session.get.return_value = mock_response(200, ["not a record"])
+    assert orcid.personal_details(CARBERRY, refresh=True) == ["not a record"]
 
 
 def test_a_404_is_cached_as_none(

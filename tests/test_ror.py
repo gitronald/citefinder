@@ -32,6 +32,14 @@ def raw_page() -> dict[str, Any]:
         org["admin"] = {"created": {"date": "2018-11-14"}}
         org["relationships"] = [{"type": "child", "id": "https://ror.org/x"}]
         org["external_ids"].append({"all": ["grid.1"], "type": "grid"})
+        # Only the first location's country is read; the place and any
+        # further location are bulk.
+        org["locations"][0]["geonames_details"].update(
+            {"name": "Sampletown", "lat": 1.5, "lng": 2.5}
+        )
+        org["locations"].append(
+            {"geonames_details": {"country_code": "ZZ", "country_name": "Elsewhere"}}
+        )
         org["locations"].append("not a location")
     return page
 
