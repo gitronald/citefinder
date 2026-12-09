@@ -46,10 +46,14 @@ from citefinder.build import (
 )
 from citefinder.cache import (
     SOURCE_HOSTS,
+    JsonlCache,
+    LayeredCache,
     MergeStats,
     SourceStats,
     merge_caches,
+    merge_sources,
     read_records,
+    strays,
     summarize_caches,
     write_records,
 )
@@ -80,8 +84,8 @@ from citefinder.loc import LOC_MIN_INTERVAL, LocClient
 from citefinder.models import cache_drift
 from citefinder.openalex import (
     OpenAlexClient,
+    author_ids_on,
     author_path,
-    cached_author_ids,
     datacite_note,
     datacite_registrar,
 )
@@ -573,6 +577,8 @@ def _bib_dir(bib_file: Path, cache_dir: Path | None, also: str = "") -> Path:
 
 # Names the bib a folder under the cache root belongs to.
 _BIB_OWNER_NAME = ".citefinder-bib"
+# What `build-bib` writes there: JSONL, but not a cache.
+_PROVENANCE_NAME = "provenance.jsonl"
 
 
 def _check_bib_owner(side: Path, bib_file: Path) -> None:
@@ -777,13 +783,18 @@ def authors_from_cache(
     further request; `author-fragments` on either ID settles a pair.
     """
     _require_file(cache)
-    ids = cached_author_ids(read_records(cache))
+    # The file is decoded once: the client answers from the same replay the
+    # author IDs are read from, so a superseded lookup contributes no author.
+    primary = JsonlCache(cache)
+    ids = author_ids_on(primary.items())
     if not ids:
         typer.echo(f"no OpenAlex DOI lookups with linked authors in {cache}", err=True)
         return
+    fallback = _shared_fallback("openalex", cache, cache_dir, no_fallback)
     client = OpenAlexClient(
-        cache_path=cache,
-        fallback_cache=_shared_fallback("openalex", cache, cache_dir, no_fallback),
+        cache=primary
+        if fallback is None
+        else LayeredCache(primary, JsonlCache(fallback)),
         mailto=mailto,
         api_key=api_key,
         **_client_kwargs(max_retries, min_interval),
@@ -1687,7 +1698,7 @@ def build_bib_cmd(
     bib_file.parent.mkdir(parents=True, exist_ok=True)
     bib_file.write_text(render_bib(build.entries), encoding="utf-8")
     _record_bib_owner(side, bib_file)
-    provenance = side / "provenance.jsonl"
+    provenance = side / _PROVENANCE_NAME
     provenance.write_text(
         "".join(
             json.dumps(provenance_row(entry), ensure_ascii=False) + "\n"
@@ -1831,9 +1842,15 @@ def _cache_root(cache_dir: Path | None) -> Path:
     return root
 
 
-def _find(root: Path, pattern: str) -> list[Path]:
+def _cache_files(root: Path) -> list[Path]:
+    """Every JSONL cache under `root`, whatever its name.
+
+    `build-bib`'s provenance file is JSONL too and lives under the same root;
+    it is not a cache, and reading it as one warns on every line.
+    """
     with _report_errors(OSError, prefix=f"cannot read {root}: "):
-        return sorted(root.rglob(pattern))
+        found = sorted(root.rglob("*.jsonl"))
+    return [path for path in found if path.name != _PROVENANCE_NAME]
 
 
 def _labelled(pairs: list[tuple[str, object]]) -> None:
@@ -1893,7 +1910,7 @@ def cache_stats_cmd(cache_dir: Path | None = CacheDirOption) -> None:
     them, not by file name. Distinct-key counts use the newest row per key.
     """
     root = _cache_root(cache_dir)
-    paths = _find(root, "*.jsonl")
+    paths = _cache_files(root)
     typer.echo(f"cache dir: {root}")
     typer.echo(f"files:     {len(paths)}")
     summary = summarize_caches(paths)
@@ -1910,7 +1927,13 @@ def cache_stats_cmd(cache_dir: Path | None = CacheDirOption) -> None:
                 (
                     "distinct keys",
                     f"{stats.keys} ({stats.lookups} lookup(s), "
-                    f"{stats.searches} search(es))",
+                    f"{stats.searches} search(es)"
+                    + (
+                        f", {stats.snapshots} quota snapshot(s)"
+                        if stats.snapshots
+                        else ""
+                    )
+                    + ")",
                 ),
                 ("cached 404s", stats.misses),
                 ("rows with no ts", stats.missing_ts),
@@ -1939,21 +1962,28 @@ def cache_merge_cmd(
     extras = [_anchor_or_exit(p, Path.cwd()) for p in extra or []]
     for path in extras:
         _require_file(path, label="--extra ", code=2)
-    # `merge_caches` reads a file named twice only once.
-    inputs = _find(root, "*.jsonl") + extras
+    # A file named twice is read only once.
+    inputs = _cache_files(root) + extras
     typer.echo(f"cache dir: {root}")
-    # Merge every source before writing: the targets are inputs too.
-    merged = [
-        (source, merge_caches(inputs, source=source, keep_records=keep_records))
-        for source in _SOURCES
-    ]
-    for source, (rows, stats) in merged:
+    # Read everything before writing: the targets are inputs too.
+    merged = merge_sources(inputs, sources=_SOURCES, keep_records=keep_records)
+    targets = {source: resolve_cache_path(source, root) for source in _SOURCES}
+    stray = {source: strays(target) for source, target in targets.items()}
+    for source, (rows, stats) in merged.items():
         typer.echo(f"\n{source} ({stats.files} file(s) read)")
-        if not rows:
+        if not rows and not stray[source]:
             typer.echo("  no rows found")
             continue
-        _report_merge(stats)
-        _apply(rows, resolve_cache_path(source, root), write)
+        if not rows:
+            # Its rows went to the sources that answered them; left as it is,
+            # the next merge would find and rehome them again.
+            typer.echo(
+                f"  no rows of its own; {stray[source]} row(s) in "
+                f"{targets[source].name} belong to another source"
+            )
+        else:
+            _report_merge(stats)
+        _apply(rows, targets[source], write)
 
 
 @cache_app.command("compact")
@@ -1973,6 +2003,15 @@ def cache_compact_cmd(
     rows, stats = merge_caches([path], keep_records=keep_records)
     typer.echo(f"{path}")
     _report_merge(stats)
+    if not rows and path.stat().st_size:
+        # Some other JSONL (a provenance file), or a cache damaged throughout:
+        # compacting it would leave an empty file.
+        typer.echo(
+            "Error: no readable cache rows in a file that is not empty; "
+            "nothing to compact, and nothing written",
+            err=True,
+        )
+        raise typer.Exit(code=1)
     _apply(rows, path, write)
 
 
