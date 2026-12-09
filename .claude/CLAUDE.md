@@ -115,8 +115,9 @@ keep it there, not here. What a contributor needs beyond it:
   `build-bib` have no default cache root (`_bib_root` in `cli.py` exits 2):
   they write a folder per bib file, and the package does not pick a place in
   the caller's working directory. The folder is
-  `<root>/<bib-dir>[-<bib-stem>]/`, and `.citefinder-bib` in it records the
-  bib it belongs to, so two bibs that resolve to one folder are refused
+  `<root>/<bib-dir>[-<bib-stem>]/`, named for the bib's parent directory
+  alone, so two bibs in same-named directories share one under one root
+  (plan [`026-data-storage-layout`](../.planners/plans/026-data-storage-layout/plan.md))
 
 ## Development
 

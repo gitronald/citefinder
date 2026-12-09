@@ -140,11 +140,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   config. `cache_dir = "data/citefinder"` in a project config keeps the old
   folder. `verify --out` still needs no root, and its fallback is then the
   shared cache under `~/.cache/citefinder/`.
-- A bib's folder under the cache root records the bib it belongs to in
-  `.citefinder-bib`. `verify` and `build-bib` exit 1 when the folder belongs
-  to a different bib that still exists (`a/paper/refs.bib` and
-  `b/paper/refs.bib` under one root), where they used to share one
-  `results.json`, `dois.txt`, `overrides.toml`, and `provenance.jsonl`.
 - **Breaking:** each signal in `results.json` (and in `Result.signals`) holds
   the record's value under `source`, where it was `crossref` whichever source
   answered. A reader of `signals.<name>.crossref` needs the new key.

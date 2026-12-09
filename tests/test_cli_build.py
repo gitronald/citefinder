@@ -74,20 +74,6 @@ def provenance() -> list[dict[str, Any]]:
 # --- the files --------------------------------------------------------------
 
 
-def test_a_bib_that_does_not_own_the_folder_is_refused() -> None:
-    """Another `background/refs.bib` would be built from this one's DOI list."""
-    write_inputs()
-    assert runner.invoke(app, ["build-bib", str(BIB)]).exit_code == 0
-    other = Path("drafts") / "background" / "refs.bib"
-
-    result = runner.invoke(app, ["build-bib", str(other)])
-
-    assert result.exit_code == 1
-    assert "holds the files of another bib" in result.output
-    assert not other.exists()
-    assert runner.invoke(app, ["build-bib", str(BIB)]).exit_code == 0
-
-
 def test_no_cache_directory_is_an_error_that_says_how_to_set_one(
     monkeypatch,
 ) -> None:
@@ -120,7 +106,7 @@ def test_builds_the_bib_and_its_provenance_beside_verifys_output() -> None:
     assert "(records: crossref 1, openalex 1)" in result.output
     assert f"Wrote {BIB}, " in result.output
     written = sorted(p.name for p in SIDE.iterdir())
-    assert written == [".citefinder-bib", "dois.txt", "provenance.jsonl"]
+    assert written == ["dois.txt", "provenance.jsonl"]
 
 
 def test_a_provenance_line_carries_every_field_and_each_lookup() -> None:
