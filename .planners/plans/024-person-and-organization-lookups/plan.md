@@ -1,10 +1,10 @@
 ---
 id: 24
 slug: person-and-organization-lookups
-status: implemented
+status: done
 branch: feature/024-person-and-organization-lookups
 created: 2026-12-08T10:47:26-08:00
-concluded:
+concluded: 2026-12-09T09:27:11-08:00
 pr: https://github.com/gitronald/citefinder/pull/103
 ---
 
@@ -138,3 +138,25 @@ Steps 2 to 5 are independent of each other once step 1 is in.
   - Fixed: the ORCID record is cut to the four name paths before caching, and the cached ROR page keeps only the first location's country name and code. Records cached before the change still read.
   - Conscious no-op: the wikidata --refresh flag does not refetch country labels. A test states it is deliberate, and the help names only the search and the items.
   - Rejected in verification: the identifiers normalizers have no in-package consumer (they are this plan's documented library surface); the per-candidate profile lookup for topics (the choice is in the step 5 entry); three ORCID parsers in the package (the two in openalex.py and fragments.py predate this plan, and the author command still rejects an undashed iD that the orcid command accepts).
+
+## Retrospective
+
+- The five steps landed in the planned order with one live run each, and each
+  live run changed a rule or a field: the ORCID other-name rule, the Wikidata
+  QID on a ROR candidate, `display_name_match` on a person candidate. One
+  small paced run per source before writing its tests was worth its few
+  requests.
+- The module with no network, `identifiers.py`, held the two real bugs the
+  review found (look-alike hosts and fragments). Its tests were written from
+  the forms people type, not from hostile or near-miss input; a normalizer
+  whose output is written back over someone's data needs the near misses
+  first.
+- Substring tests were the common fault (host markers, the institution
+  hint). Matching on whole tokens or anchored hosts from the start would
+  have cost nothing.
+- Evidence fields need their strength beside them. `shared_works` listed
+  weak name matches unmarked until the review; `name_match` already carried
+  `strong` or `weak`, and the same should hold for any new evidence list.
+- Left as it is: `citefinder author` and `fragments.py` keep their own ORCID
+  parsing, stricter than `identifiers.orcid_id`. Moving them onto it is a
+  separate change with its own cache-key check.
