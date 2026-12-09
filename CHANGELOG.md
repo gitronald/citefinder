@@ -145,6 +145,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   to a different bib that still exists (`a/paper/refs.bib` and
   `b/paper/refs.bib` under one root), where they used to share one
   `results.json`, `dois.txt`, `overrides.toml`, and `provenance.jsonl`.
+- **Breaking:** each signal in `results.json` (and in `Result.signals`) holds
+  the record's value under `source`, where it was `crossref` whichever source
+  answered. A reader of `signals.<name>.crossref` needs the new key.
 - `verify` labels each entry `net`, `hit`, or `n/a` (no lookup was made), and
   its summary counts the requests and cache hits that happened. It names the
   cache file only when the run wrote one.

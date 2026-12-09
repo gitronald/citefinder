@@ -232,14 +232,14 @@ def test_check_container_without_candidates_is_unknown() -> None:
     for candidates in ([], ["", ""]):
         r = check_container("Journal of Things", candidates)
         assert r["verdict"] == "unknown"
-        assert r["crossref"] is None
+        assert r["source"] is None
 
 
 def test_check_container_picks_best_alias() -> None:
     # Crossref returns multiple aliases; the check should pick the closest.
     r = check_container("Journal of Things", ["Random Other", "Journal of Things"])
     assert r["verdict"] == "pass"
-    assert r["crossref"] == "Journal of Things"
+    assert r["source"] == "Journal of Things"
 
 
 def test_compute_signals_builds_all_four() -> None:
@@ -261,9 +261,7 @@ def test_compute_signals_builds_all_four() -> None:
 
 
 def _signals(verdicts: dict[str, str]) -> dict:
-    return {
-        k: {"verdict": v, "bib": None, "crossref": None} for k, v in verdicts.items()
-    }
+    return {k: {"verdict": v, "bib": None, "source": None} for k, v in verdicts.items()}
 
 
 def test_status_from_signals_two_passes_is_matched() -> None:
@@ -311,7 +309,7 @@ def test_status_from_signals_doi_resolved_single_non_title_fail_is_matched() -> 
     signals = _signals(
         {"title": "pass", "year": "fail", "author": "pass", "container": "pass"}
     )
-    signals["year"].update({"bib": "2014", "crossref": "2012"})
+    signals["year"].update({"bib": "2014", "source": "2012"})
     s, note = status_from_signals(signals, doi_resolved=True)
     assert s == Status.MATCHED
     assert note == (

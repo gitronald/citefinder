@@ -361,7 +361,7 @@ def test_openalex_preprint_year_with_doi_is_matched_with_note() -> None:
     assert r.signals["year"] == {
         "verdict": "fail",
         "bib": "2014",
-        "crossref": "2012",
+        "source": "2012",
         "diff": 2,
     }
     assert r.status == Status.MATCHED

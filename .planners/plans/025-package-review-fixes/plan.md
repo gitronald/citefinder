@@ -157,3 +157,4 @@ Finding numbers below are `pass.finding` (2.1 is pass 2, finding 1).
 - **2026-12-09T12:44:20-08:00** — Implemented: 28 commits ahead of `dev`.
 - **2026-12-09T12:52:58-08:00** — Reactivated: back to active after review.
 - **2026-12-09T12:53:28-08:00** — At the owner's request, the no-cache-directory error, the README, the skill, and the changelog now lead with `[tool.citefinder]` in `pyproject.toml` and name `citefinder.toml` as the form for a repo with no `pyproject.toml`. Support for both is unchanged.
+- **2026-12-09T13:35:22-08:00** — At the owner's request, each signal's record value moved from the key `crossref` to `source` in `results.json` and `Result.signals`: the old name was wrong for an OpenAlex run. A breaking change for a reader of that key; noted in the changelog.
