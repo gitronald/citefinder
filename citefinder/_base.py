@@ -153,6 +153,10 @@ class CachedJsonClient:
     rate_limit_key: str | None = None
     rate_limit_probe: str | None = None
 
+    # Lookups answered from the cache, for a run summary. On the class so a
+    # subclass that builds itself without this constructor still has one.
+    cache_hits: int = 0
+
     def __init__(
         self,
         cache: JsonlCache | LayeredCache | None = None,
@@ -337,6 +341,7 @@ class CachedJsonClient:
         # The key drops `mailto` and nothing else; existing caches depend on it.
         cache_key = _strip_mailto(url)
         if not refresh and self.cache is not None and cache_key in self.cache:
+            self.cache_hits += 1
             return self.cache.get(cache_key)
         self.network_calls += 1
         response = self._fetch(self._request_url(url))

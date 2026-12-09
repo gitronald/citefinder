@@ -294,6 +294,11 @@ class BookLookup:
         return calls + (self.loc.network_calls if self.loc else 0)
 
     @property
+    def cache_hits(self) -> int:
+        hits = self.openlibrary.cache_hits
+        return hits + (self.loc.cache_hits if self.loc else 0)
+
+    @property
     def retries(self) -> int:
         retries = self.openlibrary.retries
         return retries + (self.loc.retries if self.loc else 0)

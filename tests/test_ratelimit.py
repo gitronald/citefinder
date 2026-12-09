@@ -171,6 +171,29 @@ def test_ratelimit_reports_the_stored_snapshot(tmp_path: Path, mock_response) ->
     assert "998" in result.output
 
 
+def test_ratelimit_probes_with_the_configured_contact_and_knobs(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Crossref's pool follows the contact, so a probe without it reads the
+    wrong quota."""
+    seen: dict[str, Any] = {}
+
+    def fake_refresh(self: CrossrefClient) -> dict[str, Any]:
+        seen.update(mailto=self.mailto, retries=self.max_retries)
+        return {"headers": {"x-rate-limit-limit": "50"}, "ts": time.time()}
+
+    monkeypatch.setattr(CrossrefClient, "refresh_rate_limit", fake_refresh)
+    monkeypatch.setenv("CROSSREF_MAILTO", "you@example.com")
+    monkeypatch.setenv("CROSSREF_MAX_RETRIES", "1")
+    args = ["ratelimit", "--source", "crossref", "--cache", str(tmp_path / "c.jsonl")]
+
+    assert runner.invoke(app, args).exit_code == 0
+    assert seen == {"mailto": "you@example.com", "retries": 1}
+    # A flag still wins.
+    runner.invoke(app, [*args, "--refresh", "--mailto", "other@example.com"])
+    assert seen["mailto"] == "other@example.com"
+
+
 def test_ratelimit_refreshes_when_nothing_is_recorded(
     tmp_path: Path, monkeypatch
 ) -> None:

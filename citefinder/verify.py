@@ -146,8 +146,13 @@ class Source:
 
     @property
     def network_calls(self) -> int:
-        """Requests that reached the network so far, for a run summary."""
+        """Fetches the cache did not answer so far, for a run summary."""
         return self.client.network_calls
+
+    @property
+    def cache_hits(self) -> int:
+        """Lookups the cache answered so far, for a run summary."""
+        return self.client.cache_hits
 
 
 def _catalog_surname(name: str) -> str:

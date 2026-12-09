@@ -50,6 +50,21 @@ def test_isbn_miss_exits_one(tmp_path: Path, captured_books: dict[str, Any]) -> 
     assert "0000000000" in result.output
 
 
+def test_isbn_reads_each_sources_own_pacing_from_the_env(
+    tmp_path: Path, captured_books: dict[str, Any], monkeypatch
+) -> None:
+    """Open Library's setting is not the Library of Congress's."""
+    monkeypatch.setenv("OPENLIBRARY_MIN_INTERVAL", "1")
+    monkeypatch.setenv("LOC_MIN_INTERVAL", "5")
+    monkeypatch.setenv("LOC_MAX_RETRIES", "7")
+    result = runner.invoke(app, ["isbn", ISBN, "--cache-dir", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert captured_books["openlibrary"]["min_interval"] == 1.0
+    assert "max_retries" not in captured_books["openlibrary"]
+    assert captured_books["loc"]["min_interval"] == 5.0
+    assert captured_books["loc"]["max_retries"] == 7
+
+
 def test_isbn_knobs_reach_both_clients(
     tmp_path: Path, captured_books: dict[str, Any], monkeypatch
 ) -> None:

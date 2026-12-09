@@ -423,6 +423,7 @@ def test_verify_reports_retries_in_summary(tmp_path: Path, monkeypatch) -> None:
             self.cache = None
             self.retries = 2
             self.network_calls = 0
+            self.cache_hits = 0
 
         def lookup_doi(self, doi: str) -> None:
             return None

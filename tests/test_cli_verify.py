@@ -363,6 +363,37 @@ def test_verify_fallback_hit_makes_no_request_and_writes_only_the_run(
     assert "0 network call(s), 1 cache hit(s)" in result.output
     assert shared.path.read_bytes() == before
     assert not (caches / "paper" / "openalex" / "openalex.jsonl").exists()
+    # No run cache was written, so none is announced.
+    assert "results.json\n" in result.output
+    assert "Lookups cached in" not in result.output
+
+
+def test_verify_counts_lookups_not_entries(tmp_path: Path, monkeypatch) -> None:
+    """A DataCite DOI Crossref never has makes no lookup: neither a call nor a hit."""
+    from citefinder.cache import JsonlCache
+
+    caches = tmp_path / "caches"
+    shared = JsonlCache(caches / "crossref.jsonl")
+    shared.put("https://api.crossref.org/works/10.1/dead", None)
+    bib = tmp_path / "paper" / "refs.bib"
+    bib.parent.mkdir()
+    bib.write_text(
+        "@article{k1,\n  title = {A Paper},\n  doi = {10.1/dead},\n}\n"
+        "@article{k2,\n  title = {B Paper},\n  doi = {10.48550/arXiv.2401.1},\n}\n"
+    )
+
+    def no_network(*args: object, **kwargs: object) -> None:
+        raise AssertionError("verify reached the network")
+
+    monkeypatch.setattr("requests.Session.get", no_network)
+    args = ["verify", str(bib), "--cache-dir", str(caches), "--source", "crossref"]
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    assert "[hit]" in next(line for line in lines if " k1 " in line)
+    assert "[n/a]" in next(line for line in lines if " k2 " in line)
+    assert "0 network call(s), 1 cache hit(s)" in result.output
 
 
 def test_verify_counts_exclude_the_rate_limit_snapshot(

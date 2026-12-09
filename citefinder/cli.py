@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NoReturn
 
 import requests
 import typer
@@ -345,9 +345,24 @@ OpenAlexMaxRetriesOption, OpenAlexMinIntervalOption = _pacing_options(
 CrossrefMaxRetriesOption, CrossrefMinIntervalOption = _pacing_options(
     "crossref", _CROSSREF_MIN_INTERVAL_DEFAULT
 )
-# `isbn` drives two clients; the Library of Congress one takes the same values.
-OpenLibraryMaxRetriesOption, OpenLibraryMinIntervalOption = _pacing_options(
-    "openlibrary", str(OPENLIBRARY_MIN_INTERVAL)
+# `isbn` drives two clients. A flag sets both; unset, each reads its own env
+# (`_source_client_kwargs`), so these carry no `envvar`: bound to Open
+# Library's, its setting would reach the Library of Congress client as a flag.
+_BOOK_ENV = "OPENLIBRARY_{knob} and LOC_{knob}"
+BookMaxRetriesOption = typer.Option(
+    None,
+    "--max-retries",
+    min=0,
+    help=_MAX_RETRIES_HELP.format(env=_BOOK_ENV.format(knob="MAX_RETRIES")),
+)
+BookMinIntervalOption = typer.Option(
+    None,
+    "--min-interval",
+    min=0.0,
+    help=_MIN_INTERVAL_HELP.format(
+        default=str(OPENLIBRARY_MIN_INTERVAL),
+        env=_BOOK_ENV.format(knob="MIN_INTERVAL"),
+    ),
 )
 OpenLibraryMailtoOption = typer.Option(
     None,
@@ -669,8 +684,8 @@ def isbn(
     isbn: str,
     cache_dir: Path | None = CacheDirOption,
     mailto: str | None = OpenLibraryMailtoOption,
-    max_retries: int | None = OpenLibraryMaxRetriesOption,
-    min_interval: float | None = OpenLibraryMinIntervalOption,
+    max_retries: int | None = BookMaxRetriesOption,
+    min_interval: float | None = BookMinIntervalOption,
     no_loc: bool = NoLocOption,
 ) -> None:
     """Look up a book by ISBN: Open Library, then the Library of Congress.
@@ -738,6 +753,14 @@ def author(
     profile = openalex_to_author(record)
     summary = asdict(profile) if profile is not None else None
     _emit_or_exit(record if raw else summary, author_id)
+
+
+def _stopped(exc: Exception, where: str = "") -> NoReturn:
+    """Report a request that failed mid-run and exit 1; the cache keeps what
+    was fetched, so a re-run resumes."""
+    typer.echo(f"Error: {exc}", err=True)
+    typer.echo(f"Stopped{where}; re-run to resume from the cache.", err=True)
+    raise typer.Exit(code=1) from exc
 
 
 def _one_line(text: str) -> str:
@@ -809,12 +832,7 @@ def authors_from_cache(
         try:
             profile = openalex_to_author(client.lookup_author(author_id))
         except requests.RequestException as exc:
-            typer.echo(f"Error: {exc}", err=True)
-            typer.echo(
-                f"Stopped after {done} of {len(ids)}; re-run to resume from the cache.",
-                err=True,
-            )
-            raise typer.Exit(code=1) from exc
+            _stopped(exc, f" after {done} of {len(ids)}")
         if profile is None:
             missing += 1
             if not same_names:
@@ -991,9 +1009,7 @@ def author_fragments(
             refresh=refresh,
         )
     except requests.RequestException as exc:
-        typer.echo(f"Error: {exc}", err=True)
-        typer.echo("Stopped; re-run to resume from the cache.", err=True)
-        raise typer.Exit(code=1) from exc
+        _stopped(exc)
     if report is None:
         typer.echo(f"not found: {author_id}", err=True)
         raise typer.Exit(code=1)
@@ -1168,9 +1184,7 @@ def person_cmd(
             recent=recent,
         )
     except requests.RequestException as exc:
-        typer.echo(f"Error: {exc}", err=True)
-        typer.echo("Stopped; re-run to resume from the cache.", err=True)
-        raise typer.Exit(code=1) from exc
+        _stopped(exc)
     if not report.candidates:
         typer.echo(f"no OpenAlex profile: {name}", err=True)
         raise typer.Exit(code=1)
@@ -1313,7 +1327,12 @@ def ratelimit(
         None, "--cache", help="JSONL cache holding the snapshot."
     ),
     cache_dir: Path | None = CacheDirOption,
-    mailto: str | None = typer.Option(None, "--mailto", help="Polite-pool email."),
+    mailto: str | None = typer.Option(
+        None,
+        "--mailto",
+        help="Contact email sent with the request "
+        "(also <SOURCE>_MAILTO env or config.toml).",
+    ),
     api_key: str | None = ApiKeyOption,
 ) -> None:
     """Report what the source last said about your remaining quota.
@@ -1324,11 +1343,15 @@ def ratelimit(
     if source not in ("openalex", "crossref"):
         typer.echo(f"Error: unknown source {source!r} (openalex or crossref)", err=True)
         raise typer.Exit(code=2)
+    # The configured contact, retries, and pacing, as any other command uses:
+    # Crossref's pool, and so its quota, follows the contact.
+    knobs = _source_client_kwargs(source, None, None, mailto)
+    path = _cache_path(source, cache, cache_dir)
     client: OpenAlexClient | CrossrefClient
     if source == "openalex":
-        client = _openalex_client(cache, cache_dir, mailto, api_key, None, None)
+        client = OpenAlexClient(cache_path=path, api_key=api_key, **knobs)
     else:
-        client = _crossref_client(cache, cache_dir, mailto, None, None)
+        client = CrossrefClient(cache_path=path, **knobs)
 
     snapshot = client.rate_limit
     headers = snapshot.get("headers") if isinstance(snapshot, dict) else None
@@ -1528,28 +1551,37 @@ def verify(
     def network_calls() -> int:
         return src.network_calls + (lookup.network_calls if lookup else 0)
 
+    def cache_hits() -> int:
+        return src.cache_hits + (lookup.cache_hits if lookup else 0)
+
     def retries() -> int:
         return src.retries + (lookup.retries if lookup else 0)
 
     for i, entry in enumerate(entries, 1):
-        calls_before = network_calls()
+        calls_before, hits_before = network_calls(), cache_hits()
         typer.echo(f"  [{i:>{width}}/{len(entries)}] {entry.key:<30}", nl=False)
         r = verify_entry(entry, src, lookup)
         results.append(r)
-        # A book check can make several calls per entry, so the run total counts calls.
-        was_network = network_calls() > calls_before
+        # An entry is `net` when any of its lookups reached the network, `hit`
+        # when the cache answered them all, and `n/a` when it made none (a
+        # DataCite DOI Crossref never has, a name that would not parse).
+        if network_calls() > calls_before:
+            net_or_hit = "net"
+        elif cache_hits() > hits_before:
+            net_or_hit = "hit"
+        else:
+            net_or_hit = "n/a"
         status_counts[r.status] += 1
         sim = f"{r.similarity:.2f}" if r.similarity is not None else "  - "
-        net_or_hit = "net" if was_network else "hit"
         running = " ".join(f"{k}={v}" for k, v in sorted(status_counts.items()))
         typer.echo(f" {r.status:<14} {r.method:<7} sim={sim} [{net_or_hit}]  {running}")
 
     elapsed = time.monotonic() - t0
     total_retries = retries()
-    total_calls = network_calls()
+    # Lookups, not entries: a book check makes several, a skipped entry none.
     typer.echo(
-        f"\nDone in {elapsed:.1f}s — {total_calls} network call(s), "
-        f"{max(len(entries) - total_calls, 0)} cache hit(s), "
+        f"\nDone in {elapsed:.1f}s — {network_calls()} network call(s), "
+        f"{cache_hits()} cache hit(s), "
         f"{total_retries} retr{'y' if total_retries == 1 else 'ies'}."
     )
     typer.echo(
@@ -1564,7 +1596,10 @@ def verify(
     }
     (out_dir / "results.json").write_text(_to_json(payload) + "\n")
 
-    typer.echo(f"\nWrote {out_dir}/results.json, {cache_path.name}")
+    typer.echo(f"\nWrote {out_dir}/results.json")
+    # A run answered wholly by the shared fallback has nothing of its own to cache.
+    if cache_path.is_file():
+        typer.echo(f"Lookups cached in {cache_path}")
 
 
 # --- build-bib ---------------------------------------------------------------
