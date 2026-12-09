@@ -5,7 +5,7 @@ status: active
 branch: feature/025-package-review-fixes
 created: 2026-12-09T12:21:35-08:00
 concluded:
-pr:
+pr: https://github.com/gitronald/citefinder/pull/104
 ---
 
 # Fix the findings from the package review
@@ -147,3 +147,4 @@ Finding numbers below are `pass.finding` (2.1 is pass 2, finding 1).
   - Base: `dev` at `6d058f5`
   - Worktree: `.worktrees/025-package-review-fixes`
   - PR: pending
+- **2026-12-09T12:28:25-08:00** — PR opened: https://github.com/gitronald/citefinder/pull/104
