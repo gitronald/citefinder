@@ -17,7 +17,7 @@ citefinder/
 ├── books.py            # BookRecord/BookField, book_record ISBN chain (Open Library -> LCCN -> LoC), compare_book
 ├── bib.py              # Entry, parse_entries, bib-side query helpers
 ├── signals.py          # Status, BibCitation, Work, signal checks, status reduction
-├── models.py           # TypedDicts for raw Crossref/OpenAlex records (works, author profiles) + undeclared_keys/cache_drift drift check
+├── models.py           # TypedDicts for raw Crossref, OpenAlex (works, author profiles), Open Library, and MARC records + undeclared_keys/cache_drift drift check
 ├── adapters.py         # crossref_to_work, openalex_to_work, AuthorProfile + openalex_to_author, AuthorWork + openalex_to_author_work (pure JSON adapters)
 ├── verify.py           # Source, Result, verify_entry orchestration
 ├── fragments.py        # author-fragment check: name_tokens/match_names (name gate), Anchor + assess (verdict and evidence), find_fragments (the run against a client), same_name_pairs
