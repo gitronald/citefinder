@@ -276,7 +276,8 @@ OpenAlexMailtoOption = typer.Option(
     None,
     "--mailto",
     envvar="OPENALEX_MAILTO",
-    help="Email for OpenAlex's polite pool (also OPENALEX_MAILTO env or config.toml).",
+    help="Contact email sent to OpenAlex; it had no measured effect on quota or "
+    "cost (also OPENALEX_MAILTO env or config.toml).",
 )
 CrossrefMailtoOption = typer.Option(
     None,
@@ -804,7 +805,8 @@ def authors_from_cache(
     Two IDs whose names match in full are one person split across two profiles
     or two namesakes. The summary counts such pairs, and `--same-names` prints
     them (`id_a`, `name_a`, `id_b`, `name_b`) in place of the table, at no
-    further request; `author-fragments` on either ID settles a pair.
+    further request; `author-fragments` on either ID gathers the evidence for a
+    pair.
     """
     _require_file(cache)
     # The file is decoded once: the client answers from the same replay the
@@ -1054,7 +1056,8 @@ def orcid_cmd(
     - `not-found`: ORCID has no record for it.
     - `name-mismatch`: the record's family name is not the name's.
     - `name-partial`: the family name matches and the rest differs, or the
-      names only share a word, or an other name on the record matches.
+      names only share a word, or an other name on the record matches while
+      the family name does not.
     - `name-absent`: the record hides its names or shows no family name.
     - `error`: the request failed; re-run it.
     - `ok`: the names match (offline: the check digit passes; with no
@@ -1456,8 +1459,8 @@ def verify(
     mailto: str | None = typer.Option(
         None,
         "--mailto",
-        help="Email for the source's polite pool "
-        "(also <SOURCE>_MAILTO env or config.toml).",
+        help="Contact email for the source: Crossref's polite pool, no measured "
+        "effect on OpenAlex (also <SOURCE>_MAILTO env or config.toml).",
     ),
     out: Path | None = typer.Option(
         None,
@@ -1491,8 +1494,10 @@ def verify(
 ) -> None:
     """Verify a `.bib` against Crossref or OpenAlex.
 
-    Looks up each entry's `doi` directly, else searches by author + title +
-    year. Writes a JSONL response cache and `results.json` to the output dir.
+    Looks up each entry's `doi` directly, else searches: Crossref by author +
+    title + year, OpenAlex by title alone, with the author and year checked
+    against each hit. Writes a JSONL response cache and `results.json` to the
+    output dir.
 
     With `--books`, a book entry with an `isbn` and no `doi` is checked against
     its catalog record (`method=isbn`), and `results.json` gains per-entry
@@ -1994,7 +1999,9 @@ def cache_merge_cmd(
     source its host names, wherever it was found. Across files the newest `ts`
     wins; within one file the later line does. Winners keep their own `ts`.
 
-    Dry run by default. Inputs are never modified.
+    Dry run by default. Only the shared files are rewritten, and they are
+    inputs too: a row appended to one while the merge runs is lost. Per-run
+    caches are never modified.
     """
     root = _cache_root(cache_dir)
     extras = [_anchor_or_exit(p, Path.cwd()) for p in extra or []]

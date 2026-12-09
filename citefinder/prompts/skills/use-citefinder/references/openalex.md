@@ -8,7 +8,7 @@ from citefinder import CrossrefClient, OpenAlexClient, datacite_registrar
 crossref = CrossrefClient(cache_path="~/.cache/citefinder/crossref.jsonl")
 openalex = OpenAlexClient(
     cache_path="~/.cache/citefinder/openalex.jsonl",
-    mailto="you@example.com",  # opts into OpenAlex's polite pool — faster, higher daily quota
+    mailto="you@example.com",  # optional contact; no measured effect on quota or cost
 )
 
 doi = "10.48550/arXiv.2410.21554"
