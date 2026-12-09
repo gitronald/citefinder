@@ -148,9 +148,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   cache file only when the run wrote one.
 - `citefinder config` lists every source and the root `verify` and
   `build-bib` would use.
-- `cache merge` reads the cache tree once for all sources, and
-  `authors-from-cache` reads its cache once. `merge_sources` and `strays` in
-  `citefinder.cache` are the library form of the one-pass merge.
+- `cache merge` merges every source in one pass over the cache tree, not
+  one pass per source, and `authors-from-cache` reads its cache once.
+  `merge_sources` in `citefinder.cache` is the library form of that merge;
+  `strays` reads a shared file once more to count the rows a merge rehomes.
 - `LocClient` and `OpenLibraryClient` share `AgentContactClient`, and every
   client counts `cache_hits`.
 

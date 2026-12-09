@@ -278,9 +278,9 @@ hits = client.search_bibliographic("Wolfowicz hate speech meta-analysis", rows=3
 chapter = client.lookup_book_chapter("10.1017/9781108890960", 5)
 ```
 
-Crossref and OpenAlex both honor `mailto` for their polite pools; the cache
-key strips it on either side, so rotating the email doesn't invalidate prior
-entries.
+Crossref honors `mailto` for its polite pool; OpenAlex accepts one with no
+measured effect. The cache key strips it on either side, so rotating the
+email doesn't invalidate prior entries.
 
 OpenAlex's schema differs from Crossref. The record shapes are declared as
 `TypedDict`s in `citefinder.models` (`CrossrefWork`, `OpenAlexWork`,
