@@ -22,7 +22,6 @@ from citefinder.adapters import (
 from citefinder.bib import (
     Entry,
     build_search_query,
-    build_title_query,
     citation_from_entry,
     first_author_surname,
     normalize_doi,
@@ -100,10 +99,10 @@ class Source:
             )
         # OpenAlex: the default `?search=` is full-text over title and abstract,
         # too noisy here, so use the title-only search.
+        # The client normalizes the title and answers an empty one with no
+        # request.
         assert isinstance(self.client, OpenAlexClient)
-        title = build_title_query(entry)
-        if not title:
-            return []
+        title = strip_braces(entry.fields.get("title", ""))
         return self.client.search_title(title, rows=rows)
 
     def to_work(self, raw: SourceRecord | None) -> Work | None:
