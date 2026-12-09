@@ -44,6 +44,7 @@ __all__ = [
     "Verdict",
     "assess",
     "best_match",
+    "best_token_match",
     "family_tokens",
     "find_fragments",
     "match_names",
@@ -215,9 +216,19 @@ def best_match(
     names: Iterable[str], others: Iterable[str], family: Collection[str] = ()
 ) -> NameMatch | None:
     """The firmest `match_names` between any of `names` and any of `others`."""
-    family = frozenset(family)
     left = {name_tokens(name) for name in names}
     right = {name_tokens(name) for name in others}
+    return best_token_match(left, right, family)
+
+
+def best_token_match(
+    left: Collection[Sequence[str]],
+    right: Collection[Sequence[str]],
+    family: Collection[str] = (),
+) -> NameMatch | None:
+    """`best_match` over names already cut to tokens (`name_tokens`), for a
+    caller that sets the same names against many others."""
+    family = frozenset(family)
     best: NameMatch | None = None
     for a in left:
         for b in right:
