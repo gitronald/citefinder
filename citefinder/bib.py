@@ -44,6 +44,19 @@ def parse_entries(text: str) -> list[Entry]:
     return entries
 
 
+def braces_balanced(s: str) -> bool:
+    """Whether every `}` in `s` closes an earlier `{` and none stay open."""
+    depth = 0
+    for ch in s:
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0
+
+
 _DOI_PREFIX_RE = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", re.IGNORECASE)
 
 
@@ -67,7 +80,16 @@ def first_author_surname(author_field: str) -> str:
     persons = split_multiple_persons_names(author_field)
     if not persons:
         return ""
-    parts = parse_single_name_into_parts(persons[0])
+    return person_surname(persons[0])
+
+
+def person_surname(name: str) -> str:
+    """Surname of one person's name: the von and last parts joined.
+
+    Raises the BibTeX name parser's `InvalidNameError` (a `ValueError`) for a
+    name it cannot split, such as one with a trailing comma.
+    """
+    parts = parse_single_name_into_parts(name)
     return strip_braces(" ".join(parts.von + parts.last)).strip()
 
 

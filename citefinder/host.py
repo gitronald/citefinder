@@ -9,7 +9,13 @@ from __future__ import annotations
 from pkgskills import CLAUDE_CODE, Doc, Host, Skill
 
 SKILL = "use-citefinder"
-_REFERENCES = ("openalex", "given-names", "year-mismatches", "inspect-table")
+_REFERENCES = (
+    "openalex",
+    "given-names",
+    "year-mismatches",
+    "inspect-table",
+    "build-bib",
+)
 
 HOST = Host(
     dist="citefinder",

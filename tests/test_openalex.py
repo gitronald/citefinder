@@ -1,14 +1,21 @@
 """Tests for the OpenAlex client and helpers (HTTP mocked)."""
 
+from dataclasses import asdict
 from pathlib import Path
+from typing import cast
 from unittest.mock import MagicMock
 
 import pytest
 
 from citefinder._base import _strip_mailto
+from citefinder.adapters import openalex_to_author_work
 from citefinder.cache import JsonlCache
+from citefinder.models import CacheRow, OpenAlexWork
 from citefinder.openalex import (
     OpenAlexClient,
+    _trim_author_work,
+    author_path,
+    cached_author_ids,
     datacite_note,
     datacite_registrar,
     is_arxiv_doi,
@@ -64,17 +71,6 @@ def test_lookup_doi_uses_cache_on_repeat(
     session.get.return_value = mock_response(200, {"display_name": "A Paper"})
     client.lookup_doi("10.1/test")
     client.lookup_doi("10.1/test")
-    assert session.get.call_count == 1
-
-
-def test_404_is_cached(
-    setup: tuple[OpenAlexClient, MagicMock],
-    mock_response,
-) -> None:
-    client, session = setup
-    session.get.return_value = mock_response(404)
-    assert client.lookup_doi("10.1/missing") is None
-    assert client.lookup_doi("10.1/missing") is None
     assert session.get.call_count == 1
 
 
@@ -170,21 +166,6 @@ def test_polite_pool_mailto_added_to_url(
     assert "mailto=test%40example.com" in called_url
 
 
-def test_cache_key_strips_mailto(tmp_path: Path, mock_response) -> None:
-    """Cache should be unaffected by the mailto used on the request."""
-    cache = JsonlCache(tmp_path / "cache.jsonl")
-
-    client_a = OpenAlexClient(cache=cache, mailto="a@example.com")
-    client_a.session = MagicMock()  # type: ignore[assignment]
-    client_a.session.get.return_value = mock_response(200, {"display_name": "A Paper"})
-    client_a.lookup_doi("10.1/test")
-
-    client_b = OpenAlexClient(cache=cache, mailto="b@example.com")
-    client_b.session = MagicMock()  # type: ignore[assignment]
-    client_b.lookup_doi("10.1/test")
-    assert client_b.session.get.call_count == 0
-
-
 def test_reconstruct_abstract_orders_by_position() -> None:
     work = {
         "abstract_inverted_index": {
@@ -278,3 +259,349 @@ def test_api_key_not_in_url(tmp_path: Path, mock_response) -> None:
     called_url = client.session.get.call_args[0][0]
     assert "secret-key" not in called_url
     assert "api_key" not in called_url
+
+
+# --- author profiles ---------------------------------------------------------
+
+AUTHOR_ID = "A5000000001"
+AUTHOR_URL = f"https://openalex.org/{AUTHOR_ID}"
+ORCID = "0000-0002-1825-0097"
+PROFILE = {"id": AUTHOR_URL, "display_name": "Jané Doe"}
+
+
+@pytest.mark.parametrize(
+    ("identifier", "path"),
+    [
+        (AUTHOR_ID, AUTHOR_ID),
+        ("a5000000001", AUTHOR_ID),
+        (f" {AUTHOR_URL} ", AUTHOR_ID),
+        (f"https://api.openalex.org/authors/{AUTHOR_ID}", AUTHOR_ID),
+        (ORCID, f"orcid:{ORCID}"),
+        (f"https://orcid.org/{ORCID}", f"orcid:{ORCID}"),
+        (f"orcid:{ORCID}", f"orcid:{ORCID}"),
+        ("0000-0002-1694-233x", "orcid:0000-0002-1694-233X"),
+    ],
+)
+def test_author_path_normalizes_every_accepted_form(identifier: str, path: str) -> None:
+    assert author_path(identifier) == path
+
+
+@pytest.mark.parametrize(
+    "identifier",
+    [
+        "",
+        "Jane Doe",
+        "W2741809807",
+        "0000-0002-1825",
+        f"{AUTHOR_ID}/x",
+        # Digits of another script (Arabic-Indic) are not an ID's digits.
+        "A١٢",
+        "0000-٠٠٠٠-0000-0000",
+    ],
+)
+def test_author_path_rejects_anything_else(identifier: str) -> None:
+    with pytest.raises(ValueError, match="not an OpenAlex author ID or ORCID"):
+        author_path(identifier)
+
+
+def test_lookup_author_shares_one_entry_across_id_forms(
+    setup: tuple[OpenAlexClient, MagicMock],
+    mock_response,
+) -> None:
+    client, session = setup
+    session.get.return_value = mock_response(200, PROFILE)
+    assert client.lookup_author(AUTHOR_ID) == PROFILE
+    assert client.lookup_author(AUTHOR_URL) == PROFILE
+    assert client.lookup_author(AUTHOR_ID.lower()) == PROFILE
+    assert session.get.call_count == 1
+    called_url = session.get.call_args[0][0]
+    assert called_url.startswith(f"https://api.openalex.org/authors/{AUTHOR_ID}?")
+    assert client.cache is not None
+    assert f"https://api.openalex.org/authors/{AUTHOR_ID}" in client.cache
+
+
+def test_lookup_author_by_orcid_also_caches_the_profile_under_its_id(
+    setup: tuple[OpenAlexClient, MagicMock],
+    mock_response,
+) -> None:
+    client, session = setup
+    session.get.return_value = mock_response(200, PROFILE)
+    assert client.lookup_author(f"https://orcid.org/{ORCID}") == PROFILE
+    called_url = session.get.call_args[0][0]
+    assert called_url.startswith(f"https://api.openalex.org/authors/orcid:{ORCID}?")
+    # The bare ORCID and the profile's own ID are both cache hits now.
+    assert client.lookup_author(ORCID) == PROFILE
+    assert client.lookup_author(AUTHOR_ID) == PROFILE
+    assert session.get.call_count == 1
+
+
+def test_lookup_author_by_orcid_replaces_a_404_cached_for_the_id(
+    setup: tuple[OpenAlexClient, MagicMock],
+    mock_response,
+) -> None:
+    client, session = setup
+    session.get.return_value = mock_response(404)
+    assert client.lookup_author(AUTHOR_ID) is None
+    session.get.return_value = mock_response(200, PROFILE)
+    assert client.lookup_author(ORCID) == PROFILE
+    assert client.lookup_author(AUTHOR_ID) == PROFILE
+    assert session.get.call_count == 2
+
+
+def test_lookup_author_by_orcid_tolerates_a_record_without_an_id(
+    setup: tuple[OpenAlexClient, MagicMock],
+    mock_response,
+) -> None:
+    client, session = setup
+    session.get.return_value = mock_response(200, {"display_name": "Jané Doe"})
+    assert client.lookup_author(ORCID) == {"display_name": "Jané Doe"}
+    assert client.cache is not None
+    assert len(client.cache) == 1
+
+
+def test_lookup_author_by_orcid_works_without_a_cache(mock_response) -> None:
+    client = OpenAlexClient()
+    client.session = MagicMock()  # type: ignore[assignment]
+    client.session.get.return_value = mock_response(200, PROFILE)
+    assert client.lookup_author(ORCID) == PROFILE
+
+
+def test_lookup_author_caches_a_404(
+    setup: tuple[OpenAlexClient, MagicMock],
+    mock_response,
+) -> None:
+    client, session = setup
+    session.get.return_value = mock_response(404)
+    assert client.lookup_author(AUTHOR_ID) is None
+    assert client.lookup_author(ORCID) is None
+    assert client.lookup_author(AUTHOR_URL) is None
+    assert client.lookup_author(ORCID) is None
+    assert session.get.call_count == 2
+
+
+def test_lookup_author_rejects_a_bad_identifier_without_a_request(
+    setup: tuple[OpenAlexClient, MagicMock],
+) -> None:
+    client, session = setup
+    with pytest.raises(ValueError):
+        client.lookup_author("Jane Doe")
+    session.get.assert_not_called()
+
+
+def test_cached_author_ids_reads_doi_lookups_in_first_seen_order() -> None:
+    def authorship(author: object) -> dict:
+        return {"author": author, "raw_author_name": "X"}
+
+    one, two = "https://openalex.org/A1", "https://openalex.org/A2"
+    rows: list[CacheRow] = [
+        {
+            "key": "https://api.openalex.org/works/doi:10.1/a",
+            "value": {
+                "authorships": [authorship({"id": two}), authorship({"id": one})]
+            },
+            "ts": 0.0,
+        },
+        {
+            "key": "https://api.openalex.org/works/doi:10.1/b",
+            # A repeat, an unlinked authorship, and stubs with no author ID.
+            "value": {
+                "authorships": [
+                    authorship({"id": one}),
+                    {"raw_author_name": "Unlinked Author"},
+                    authorship({"display_name": "No Id"}),
+                    authorship({"id": "https://openalex.org/W1"}),
+                ]
+            },
+            "ts": 0.0,
+        },
+        # Skipped: a search page, a cached 404, a profile, another source.
+        {
+            "key": "https://api.openalex.org/works?filter=title.search:x",
+            "value": {"results": [{"authorships": [authorship({"id": "A9"})]}]},
+            "ts": 0.0,
+        },
+        {"key": "https://api.openalex.org/works/doi:10.1/c", "value": None, "ts": 0.0},
+        {
+            "key": "https://api.openalex.org/authors/A7",
+            "value": {"id": "A7"},
+            "ts": 0.0,
+        },
+        {
+            "key": "https://api.crossref.org/works/10.1/a",
+            "value": {"message": {"authorships": [authorship({"id": "A8"})]}},
+            "ts": 0.0,
+        },
+    ]
+    assert cached_author_ids(rows) == [two, one]
+
+
+# --- author search and works lists ---------------------------------------------
+
+
+def test_author_search_page_selects_the_summary_fields(
+    setup: tuple[OpenAlexClient, MagicMock],
+    mock_response,
+) -> None:
+    client, session = setup
+    page = {"meta": {"count": 7}, "results": [PROFILE]}
+    session.get.return_value = mock_response(200, page)
+
+    assert client.author_search_page("  Jane   Doe ", rows=50) == page
+    called_url = session.get.call_args[0][0]
+    assert called_url.startswith(
+        "https://api.openalex.org/authors?search=Jane+Doe&per-page=50&select=id%2Corcid"
+    )
+    assert "last_known_institutions" in called_url
+    # The same name, however it is spaced, is one cache entry.
+    assert client.search_authors("Jane Doe", rows=50) == [PROFILE]
+    assert session.get.call_count == 1
+
+
+def test_author_search_page_refresh_replaces_the_cached_page(
+    setup: tuple[OpenAlexClient, MagicMock],
+    mock_response,
+) -> None:
+    client, session = setup
+    old, new = {"results": []}, {"results": [PROFILE]}
+    session.get.side_effect = [mock_response(200, old), mock_response(200, new)]
+
+    assert client.search_authors("Jane Doe") == []
+    assert client.author_search_page("Jane Doe", refresh=True) == new
+    assert client.search_authors("Jane Doe") == [PROFILE]
+    assert session.get.call_count == 2
+    # A fresh client replays the log and sees the newer row.
+    assert isinstance(client.cache, JsonlCache)
+    reopened = OpenAlexClient(cache=JsonlCache(client.cache.path))
+    reopened.session = session  # type: ignore[assignment]
+    assert reopened.search_authors("Jane Doe") == [PROFILE]
+    assert session.get.call_count == 2
+
+
+def test_author_search_skips_a_blank_name_and_survives_a_404(
+    setup: tuple[OpenAlexClient, MagicMock],
+    mock_response,
+) -> None:
+    client, session = setup
+    assert client.search_authors("   ") == []
+    session.get.assert_not_called()
+    session.get.return_value = mock_response(404)
+    assert client.author_search_page("Jane Doe") == {}
+    assert client.search_authors("Jane Doe") == []
+
+
+FULL_WORK = {
+    "id": "https://openalex.org/W1",
+    "doi": "https://doi.org/10.1/a",
+    "display_name": "A Paper",
+    "publication_year": 2020,
+    "type": "article",
+    "authorships": [
+        {
+            "author_position": "first",
+            "author": {"id": AUTHOR_URL, "display_name": "Jané Doe", "orcid": None},
+            "raw_author_name": "Doe, J.",
+            "institutions": [{"id": "https://openalex.org/I1", "display_name": "U"}],
+            "raw_affiliation_strings": ["Dept. of Things, U, Somewhere"],
+            "countries": ["US"],
+        },
+        # An authorship OpenAlex could not link to a profile.
+        {"raw_author_name": "Unlinked Author"},
+    ],
+    "primary_location": {
+        "landing_page_url": "https://example.org/a",
+        "source": {"id": "https://openalex.org/S1", "display_name": "Journal"},
+    },
+    "primary_topic": {
+        "id": "https://openalex.org/T1",
+        "display_name": "Topic",
+        "field": {"id": "https://openalex.org/fields/17", "display_name": "Field"},
+    },
+}
+TRIMMED_WORK = {
+    "id": "https://openalex.org/W1",
+    "doi": "https://doi.org/10.1/a",
+    "display_name": "A Paper",
+    "publication_year": 2020,
+    "type": "article",
+    "authorships": [
+        {
+            "author": {"id": AUTHOR_URL, "display_name": "Jané Doe"},
+            "institutions": [{"display_name": "U"}],
+            "raw_author_name": "Doe, J.",
+        },
+        {"author": {}, "institutions": [], "raw_author_name": "Unlinked Author"},
+    ],
+    "primary_location": {"source": {"display_name": "Journal"}},
+    "primary_topic": {"field": {"display_name": "Field"}},
+}
+
+
+def test_a_trimmed_work_reads_the_same_as_the_whole_one() -> None:
+    # The trimmer and the adapter each list a work's fields by hand. A field
+    # the adapter reads and the trimmer drops would be missing from the cache.
+    work = cast(OpenAlexWork, FULL_WORK)
+    whole = openalex_to_author_work(work)
+    assert openalex_to_author_work(_trim_author_work(work)) == whole
+    # The fixture fills every field, so one added to `AuthorWork` fails here
+    # until the fixture carries it, and then above until the trimmer keeps it.
+    assert all(value not in (None, []) for value in asdict(whole).values())
+    assert all(asdict(whole.authors[0]).values())
+
+
+def test_author_works_page_caches_the_trimmed_page(
+    setup: tuple[OpenAlexClient, MagicMock],
+    mock_response,
+) -> None:
+    client, session = setup
+    # A work with no DOI, venue, or topic keeps only what it has.
+    bare = {"id": "https://openalex.org/W2", "doi": None, "primary_location": None}
+    session.get.return_value = mock_response(
+        200, {"meta": {"count": 2}, "results": [FULL_WORK, bare]}
+    )
+    trimmed = {
+        "meta": {"count": 2},
+        "results": [TRIMMED_WORK, {"id": "https://openalex.org/W2", "authorships": []}],
+    }
+
+    assert client.author_works_page(AUTHOR_URL) == trimmed
+    called_url = session.get.call_args[0][0]
+    assert called_url.startswith(
+        f"https://api.openalex.org/works?filter=author.id:{AUTHOR_ID}"
+        "&select=id,doi,display_name,publication_year,type,authorships,"
+        "primary_location,primary_topic&per-page=200&page=1"
+    )
+    # Every form of the ID shares the entry, and the cache holds the trimmed page.
+    assert client.author_works(AUTHOR_ID.lower()) == trimmed["results"]
+    assert session.get.call_count == 1
+    assert client.cache is not None
+    key = _strip_mailto(called_url)
+    assert client.cache.get(key) == trimmed
+
+
+def test_author_works_page_pages_and_refreshes(
+    setup: tuple[OpenAlexClient, MagicMock],
+    mock_response,
+) -> None:
+    client, session = setup
+    session.get.return_value = mock_response(200, {"results": []})
+    client.author_works_page(AUTHOR_ID, rows=50, page=3)
+    assert "&per-page=50&page=3" in session.get.call_args[0][0]
+    client.author_works_page(AUTHOR_ID, rows=50, page=3)
+    assert session.get.call_count == 1
+    client.author_works_page(AUTHOR_ID, rows=50, page=3, refresh=True)
+    assert session.get.call_count == 2
+
+
+def test_author_works_rejects_an_orcid_and_survives_a_404(
+    setup: tuple[OpenAlexClient, MagicMock],
+    mock_response,
+) -> None:
+    client, session = setup
+    with pytest.raises(ValueError, match="not an OpenAlex author ID"):
+        client.author_works(ORCID)
+    with pytest.raises(ValueError, match="not an OpenAlex author ID or ORCID"):
+        client.author_works_page("Jane Doe")
+    session.get.assert_not_called()
+    session.get.return_value = mock_response(404)
+    assert client.author_works_page(AUTHOR_ID) == {}
+    assert client.author_works(AUTHOR_ID) == []

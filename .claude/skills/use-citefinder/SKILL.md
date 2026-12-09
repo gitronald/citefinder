@@ -1,10 +1,10 @@
 ---
 name: use-citefinder
-description: Look up DOIs, search Crossref or OpenAlex, resolve book chapters, look up books by ISBN, and verify whole `.bib` files with `citefinder` — a small Crossref + OpenAlex client (plus Open Library and the Library of Congress for books) with a JSONL cache that survives sessions and remembers 404s. Use this whenever the user wants to verify a DOI, find a paper by author + title, check whether a citation is real, resolve a chapter DOI, look up an arXiv/preprint DOI Crossref doesn't index, find a book's publisher, place of publication, or full title from its ISBN, generate canonical metadata for a reference list, or audit a `.bib` file end-to-end — even when they don't say "Crossref" or "DOI" explicitly. Phrases like "is this paper real?", "find the published version", "look up this citation", "the subagent gave me these papers — verify them", "audit refs.bib", "what's the DOI for X?", or "where was this book published?" should trigger it.
+description: Look up DOIs, search Crossref or OpenAlex, resolve book chapters, look up books by ISBN, verify whole `.bib` files, build a `.bib` from DOIs, check ORCID iDs, find author profiles by name, and match organizations to ROR or Wikidata with `citefinder` — a small client with a JSONL cache that survives sessions and remembers 404s. Use it whenever the user wants to verify a DOI, find a paper by author + title, check whether a citation is real, look up an arXiv DOI Crossref doesn't index, find a book's publisher or place from its ISBN, audit a `.bib` end-to-end, check that an ORCID iD is a person's, tell namesakes apart, tidy profile links, or find an organization's ROR id — even without the words "Crossref" or "DOI". Phrases like "is this paper real?", "look up this citation", "verify these papers", "audit refs.bib", "what's the DOI for X?", "where was this book published?", "is this ORCID hers?", or "what's the ROR id for X?" should trigger it.
 metadata:
-  version: "1.1.0"
+  version: "1.6.0"
   pkgskills-host: "citefinder"
-  pkgskills-host-version: "0.14.1a0"
+  pkgskills-host-version: "0.14.4a0"
   pkgskills-version: "0.6.3"
   pkgskills-mode: "local"
   pkgskills-note: "generated; install overwrites edits"

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from citefinder.bib import parse_entries
+from citefinder.bib import braces_balanced, parse_entries
 
 
 def bib_to_table(text: str) -> pl.DataFrame:
@@ -27,27 +27,11 @@ def bib_to_table(text: str) -> pl.DataFrame:
             f"bib field(s) {reserved} collide with the table's key/entry_type columns"
         )
 
-    if not entries:
-        return pl.DataFrame(schema={"key": pl.Utf8, "entry_type": pl.Utf8})
-
+    # The columns are known, so none is inferred: a field that first appears
+    # on the last entry has its column, and an empty bib has the two fixed ones.
+    schema = {name: pl.Utf8 for name in ("key", "entry_type", *sorted(fields))}
     rows = [{"key": e.key, "entry_type": e.etype, **e.fields} for e in entries]
-    # Scan every row for columns so a late-appearing field is not dropped.
-    df = pl.DataFrame(rows, infer_schema_length=None)
-    other = sorted(c for c in df.columns if c not in ("key", "entry_type"))
-    return df.select(["key", "entry_type", *other])
-
-
-def _braces_balanced(s: str) -> bool:
-    """Whether every `}` in `s` closes an earlier `{` and none stay open."""
-    depth = 0
-    for ch in s:
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth < 0:
-                return False
-    return depth == 0
+    return pl.DataFrame(rows, schema=schema)
 
 
 def table_to_bib(df: pl.DataFrame, indent: str = "  ") -> str:
@@ -66,7 +50,7 @@ def table_to_bib(df: pl.DataFrame, indent: str = "  ") -> str:
         fields = [(c, row[c]) for c in field_cols if row[c] is not None]
         for c, v in fields:
             # Values are emitted verbatim in `{...}`; a stray brace breaks re-parsing.
-            if not _braces_balanced(str(v)):
+            if not braces_balanced(str(v)):
                 raise ValueError(
                     f"field {c!r} in entry {row['key']!r} has unbalanced braces: {v!r}"
                 )

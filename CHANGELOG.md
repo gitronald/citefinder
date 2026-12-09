@@ -7,6 +7,205 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-09
+
+### Added
+
+- OpenAlex author profiles. `OpenAlexClient.lookup_author` fetches
+  `/authors/{id}` by OpenAlex author ID (bare, or the URL a work's authorships
+  carry) or by ORCID, cached in the same JSONL file as works with 404s
+  remembered. Every form of an ID shares one cache entry; an ORCID lookup also
+  files the profile under its ID.
+- `citefinder author <id-or-orcid>` prints a profile's `id`, `display_name`,
+  `display_name_alternatives`, `orcid`, `works_count`, and
+  `last_known_institutions` as JSON (`--raw` for the whole record).
+  `AuthorProfile` and `openalex_to_author` give the same projection in the
+  library.
+- `citefinder authors-from-cache <openalex.jsonl>` fetches the profile of every
+  distinct author on the DOI lookups in a cache, such as a `verify` run's, and
+  prints one tab-separated row per author. It is cache-first, stores what it
+  fetches in that file, and reads the shared cache as a read-only fallback
+  (`--no-fallback` to turn that off).
+- `OpenAlexAuthorProfile` in `citefinder.models`, with coverage from a survey
+  of 531 profiles, and an `openalex-author` kind in `citefinder drift`.
+- The `use-citefinder` skill documents the two commands in its
+  `given-names` reference: when a profile is worth fetching, and that it
+  informs a byline check and never rewrites a name by itself.
+- Fragmented author profiles. `citefinder author-fragments <id-or-orcid>`
+  searches OpenAlex for other profiles under a compatible name (any order,
+  initials, diacritics folded), sets aside those with a different ORCID, and
+  compares the works of the rest with the anchor's. Each candidate gets a
+  verdict (`likely-fragment`, `possible`, `different`, or `unchecked`) with
+  its evidence: duplicate titles and which record carries the DOI, shared
+  co-authors, shared fields and institutions. The JSON report also counts
+  every profile returned and gives the requests made and the credit balance
+  before and after. `--max-searches` and `--max-candidates` cap the cost,
+  `--all` lists every candidate, and `--refresh` refetches. `find_fragments`
+  and `FragmentReport` are the library form, with `match_names`, `assess`, and
+  `same_name_pairs` in `citefinder.fragments`.
+- `citefinder authors-from-cache --same-names` prints the pairs of author IDs
+  in a cache whose names match in full, in place of the table, and the default
+  run's summary counts them.
+- `OpenAlexClient.search_authors` and `author_works`, with
+  `author_search_page` and `author_works_page` for the whole page. Search
+  results keep six summary fields, and each works page is trimmed to the
+  fields a comparison reads before it is cached.
+- `OpenAlexAuthorSearchPage` in `citefinder.models`, an
+  `openalex-author-search` kind in `citefinder drift`, and `AuthorWork`,
+  `WorkAuthor`, and `openalex_to_author_work` in `citefinder.adapters`.
+- The `use-citefinder` skill covers the fragment check in its
+  `given-names` reference: when to run it, how to read each verdict, and what
+  it costs.
+- `citefinder build-bib <bib>` builds a `.bib` from cached Crossref and
+  OpenAlex records, with no network. It reads a DOI list (`dois.txt` in the
+  directory `verify` uses for that bib, or `--dois`), takes Crossref's fields
+  where Crossref has the DOI and OpenAlex's where it does not or lacks a
+  field, and writes the bib plus a `provenance.jsonl` there. A DOI whose
+  lookup is not cached is an error that names the lookup command.
+- Per-field provenance. Every built field carries its source, its record
+  path, and a label: `copied`, `normalized`, `inferred` (a family name split
+  from an OpenAlex name string, a print year chosen over an online one, a
+  title's case restored, a type mapping, an issue label dropped as a date,
+  the DOI looked up kept over the record's), or `override`. An inferred field keeps the record's value and what the other
+  source gave. The command lists each inferred field with its reason, and
+  `--strict` fails, writing nothing, when there is one.
+- Corrections for `build-bib`. `overrides.toml` beside the DOI list holds
+  checked fixes keyed by DOI, each with a `field` (`author.N` for one author),
+  a `value`, a required `reason`, and optionally the `was` it corrects, which
+  makes a correction whose record has changed a warning.
+- `citefinder.build`: `build_bib`, `build_entry`, `render_bib`, `Build`,
+  `BuiltEntry`, and `BuiltField` (also importable from `citefinder`), with
+  `cached_lookups`, `read_dois`, `load_overrides`, and `provenance_row`.
+- [docs/build-bib.md](docs/build-bib.md): the field table, the labels, how
+  often each rule fires on a build of 171 cached lookups, and the measured
+  rate at which a name split from OpenAlex disagrees with Crossref's `family`
+  (6 of 529 authors).
+- The `use-citefinder` skill covers `build-bib` as a sixth core
+  operation, with a `build-bib` reference for the labels and the corrections
+  file.
+- `citefinder.identifiers`: canonical URL forms for the identifiers and
+  profile links a person record carries (ORCID, Google Scholar, LinkedIn,
+  Bluesky, Threads, Twitter/X, and a website), from a bare iD or handle, a
+  URL with a tracking query, or a link a mail gateway rewrote
+  (`unwrap_defended`). A value that cannot be parsed comes back unchanged,
+  and only a not-applicable token (`n/a`, `none`, `-`) becomes `None`.
+  `valid_orcid` checks an iD's check digit offline, and `misplaced` names
+  the kind a URL belongs to when it was given as another (a LinkedIn URL
+  given as a website). Standard library only.
+- `citefinder orcid <iD> [--name <name>]` checks an ORCID iD: its check
+  digit, its public record (`/v3.0/{iD}/personal-details`, anonymous, cached,
+  404s remembered), and the record's names against `--name`, judged on the
+  family name. Verdicts: `ok`, `name-partial`, `name-absent`,
+  `name-mismatch`, `not-found`, `bad-checksum`, and `error`; `--offline`
+  stops after the check digit. `OrcidClient` and `verify_orcid` are the
+  library form.
+- `citefinder person <name>` lists the OpenAlex author profiles under a
+  name with what tells namesakes apart: each one's ORCID, last known
+  institutions, works count, how well its names match (`name_match`, and
+  `display_name_match` for the preferred spelling alone), and, for the
+  leading candidates, topics and recent works. `--institution` reads the
+  profiles at a matching institution first (whole words of its name, in
+  order), `--since` limits the recent works, and `--coauthor-of`
+  (repeatable) lists the works shared with a named person, each marked
+  `strong` or `weak` by how firmly that name matched. `find_person` is the
+  library form.
+- `citefinder ror <organization>` matches a name or a whole affiliation
+  string with ROR's affiliation matcher and prints the ranked candidates
+  with ROR id, name, website, domains, country, score, matching type,
+  aliases, the Wikidata QID ROR records, and whether ROR chose one.
+  Anonymous requests are paced at one per six seconds; a ROR client id
+  (`--client-id`, `ROR_CLIENT_ID`, or `client_id` under `[ror]` in the user
+  config) lifts that. `RorClient` is the library form.
+- `citefinder wikidata <organization>` searches Wikidata labels and aliases
+  and prints each hit's QID, label, description, how it matched, official
+  website (P856), countries (P17), and ROR id (P6782). `WikidataClient` is
+  the library form.
+- `[orcid]`, `[ror]`, and `[wikidata]` config sections (`max_retries`,
+  `min_interval`, and the ROR `client_id`), with `ORCID_*`, `ROR_*`, and
+  `WIKIDATA_*` env names. A `client_id` is kept out of a project config, as
+  an `api_key` is. The cache commands route the new sources' rows by host.
+- The `use-citefinder` skill covers the people and organization lookups as a
+  seventh core operation. With the changes above and below, the skill is now
+  1.6.0.
+
+### Changed
+
+- `citefinder doi` and `citefinder crossref doi` reduce a `https://doi.org/`
+  URL or a `doi:` label to the bare DOI before the lookup, as `verify` does,
+  so every spelling of a DOI shares one cache entry and `build-bib` finds it.
+  A lookup cached earlier under a URL spelling is not reused.
+- **Breaking:** `verify` and `build-bib` no longer default to
+  `data/citefinder/` under the working directory. With no cache directory set
+  they exit 2 and name the ways to set one: `--cache-dir`,
+  `CITEFINDER_CACHE_DIR`, or `cache_dir` in a project config (`[tool.citefinder]`
+  in `pyproject.toml`, or a `citefinder.toml` where there is none) or the user
+  config. `cache_dir = "data/citefinder"` in a project config keeps the old
+  folder. `verify --out` still needs no root, and its fallback is then the
+  shared cache under `~/.cache/citefinder/`.
+- **Breaking:** each signal in `results.json` (and in `Result.signals`) holds
+  the record's value under `source`, where it was `crossref` whichever source
+  answered. A reader of `signals.<name>.crossref` needs the new key.
+- `verify` labels each entry `net`, `hit`, or `n/a` (no lookup was made), and
+  its summary counts the requests and cache hits that happened. It names the
+  cache file only when the run wrote one.
+- `citefinder config` lists every source and the root `verify` and
+  `build-bib` would use.
+- `cache merge` merges every source in one pass over the cache tree, not
+  one pass per source, and `authors-from-cache` reads its cache once.
+  `merge_sources` in `citefinder.cache` is the library form of that merge;
+  `strays` reads a shared file once more to count the rows a merge rehomes.
+- `LocClient` and `OpenLibraryClient` share `AgentContactClient`, and every
+  client counts `cache_hits`.
+
+### Fixed
+
+- `citefinder.identifiers` returned a changed value for input it could not
+  parse: a URL whose host only contained a known host's name, a Scholar URL
+  from another site, and a non-profile page on Bluesky, Threads, or X. Each
+  now comes back as typed.
+- `citefinder.identifiers` read any host that starts with `scholar.google.`
+  as Google Scholar, so a look-alike (`scholar.google.com.example.org`) was
+  rewritten to a Scholar profile URL and `misplaced` called it a Scholar
+  link. Only Scholar on one of Google's own domains counts now (`.com`, a
+  country code, `.co.uk`, `.com.au`, `.cat`), and a malformed port is not
+  accepted.
+- `verify --books` suggested a chapter's book title under `title`, not
+  `booktitle`, and marked a title built from two sources as confirmed by the
+  stronger one. An entry with an `isbn` and an unparseable author is checked
+  by ISBN instead of failing.
+- `verify` raised on an OpenAlex author name that could not be parsed, and
+  compared a title OpenAlex stores under `display_name` alone as empty.
+- `author-fragments` compared ORCIDs as written, so one iD in two spellings
+  read as two people, and counted a record that lists both profiles as a
+  duplicate title.
+- `build-bib` put a `year` override's whole value in the citation key
+  (`Spring 2020`), where the key now takes its four digits, and let one
+  closing tag close every earlier opening span in a title, so title words
+  after an unclosed `<i>` could be removed as markup.
+- Cache maintenance: `cache stats` and `cache merge` no longer read
+  `provenance.jsonl` as a cache, `cache compact --write` refuses a file with
+  no readable cache rows instead of emptying it, and `cache merge` removes a
+  row from a shared file that holds only another source's rows. A row with a
+  non-string key is skipped with a warning, `cache stats` uses the winner
+  rule `cache merge` uses and counts quota snapshots apart from lookups, and
+  an atomic write uses a unique temporary file and cleans it up on failure.
+- `ratelimit` ignored `CROSSREF_MAILTO` and the configured retries and
+  pacing, and no longer stores a reading from a response with no rate-limit
+  headers. `isbn` passed Open Library's pacing settings to the Library of
+  Congress client.
+- A Library of Congress SRU diagnostic (a query the gateway could not run) is
+  an error, not a cached miss, and an ORCID payload that is not a record is
+  not cached.
+- `citefinder drift` chose a record's model by a substring of its key and
+  could miss undeclared keys in a union of record shapes.
+- The given-names recipe in the skill used a record a later cached 404 had
+  superseded, missed records only the shared cache held, and counted entries
+  it had not compared.
+- Documentation: OpenAlex's `mailto` is described as measured (no effect on
+  quota or cost), the `build-bib` lookup requirements and the `orcid` and
+  `person` descriptions match the code, and the merge instructions say which
+  appended rows a later merge recovers.
+
 ## [0.14.3] - 2026-11-13
 
 ### Changed

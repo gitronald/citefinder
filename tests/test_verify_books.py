@@ -181,7 +181,9 @@ def test_chapter_entry_checks_the_container_book(
     assert r.signals["author"]["verdict"] == "pass"  # editor vs the catalog's 100
     by_field = {s["field"]: s for s in r.suggestions}
     assert "publisher" not in by_field
-    assert by_field["title"]["current"] == "Enshittification"
+    # The comparison is with the containing book, so its field is named.
+    assert "title" not in by_field
+    assert by_field["booktitle"]["current"] == "Enshittification"
 
 
 def test_book_without_isbn_gets_openlibrary_candidates(
@@ -219,3 +221,20 @@ def test_non_book_types_ignore_books(source: Source, books: BookLookup) -> None:
     r = verify_entry(_entry(text), source, books)
     assert r.method == "search"
     assert r.candidates == []
+
+
+def test_a_malformed_chapter_author_does_not_block_the_isbn_check(
+    source: Source, books: BookLookup
+) -> None:
+    text = f"""@incollection{{ch1,
+  author = {{Someone, Else,}},
+  editor = {{Doctorow, Cory}},
+  title = {{A chapter}},
+  booktitle = {{Enshittification}},
+  year = {{2025}},
+  isbn = {{{ISBN}}},
+}}
+"""
+    r = verify_entry(_entry(text), source, books)
+    assert r.method == "isbn"
+    assert r.status == Status.MATCHED, r.note

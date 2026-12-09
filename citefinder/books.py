@@ -237,7 +237,13 @@ def compare_book(record: BookRecord, fields: dict[str, str]) -> list[dict[str, s
                 suggest("title", BookField(full, record.subtitle.source), bib_title)
             elif not _same(bib_title, record.title.value):
                 # A missing bib title is suggested like any other difference.
-                suggest("title", BookField(full, record.title.source), bib_title)
+                # The value is only as confirmed as its weakest part.
+                parts = [record.title, record.subtitle]
+                weakest = next(
+                    (p for p in parts if p is not None and not p.confirmed),
+                    record.title,
+                )
+                suggest("title", BookField(full, weakest.source), bib_title)
 
     bib_publisher = fields.get("publisher")
     if record.publisher is not None:
@@ -286,6 +292,11 @@ class BookLookup:
     def network_calls(self) -> int:
         calls = self.openlibrary.network_calls
         return calls + (self.loc.network_calls if self.loc else 0)
+
+    @property
+    def cache_hits(self) -> int:
+        hits = self.openlibrary.cache_hits
+        return hits + (self.loc.cache_hits if self.loc else 0)
 
     @property
     def retries(self) -> int:

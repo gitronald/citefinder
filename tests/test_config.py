@@ -436,10 +436,7 @@ def test_config_names_the_source_of_each_value(tmp_path: Path, monkeypatch) -> N
     assert rows["crossref.min_interval"] == ("default", "0.34")
     assert f"openalex cache:     {project_dir / 'data' / 'openalex.jsonl'}" in out
     assert f"crossref cache:     {project_dir / 'data' / 'crossref.jsonl'}" in out
-    assert (
-        f"verify output:   {project_dir / 'data'}/<bib-dir>[-<bib-stem>]/<source>/"
-        in out
-    )
+    assert f"bib files:          {project_dir / 'data'}/<bib-dir>[-<bib-stem>]/" in out
 
 
 def test_config_with_nothing_set_reports_defaults(tmp_path: Path, monkeypatch) -> None:
@@ -458,10 +455,7 @@ def test_config_with_nothing_set_reports_defaults(tmp_path: Path, monkeypatch) -
     assert rows["openalex.min_interval"] == ("default", "0.1")
     assert rows["crossref.min_interval"] == ("default", "1.0")
     assert f"openalex cache:     {default_cache_dir() / 'openalex.jsonl'}" in out
-    assert (
-        f"verify output:   {tmp_path / 'data' / 'citefinder'}/<bib-dir>[-<bib-stem>]/"
-        in out
-    )
+    assert "bib files:          (none: verify and build-bib need a cache_dir)" in out
 
 
 def test_config_reports_a_cache_dir_flag_anchored_to_cwd(
@@ -475,7 +469,7 @@ def test_config_reports_a_cache_dir_flag_anchored_to_cwd(
     rows = config_rows(result.output)
     assert rows["cache_dir"] == ("flag", str(tmp_path / "caches"))
     assert (
-        f"verify output:   {tmp_path / 'caches'}/<bib-dir>[-<bib-stem>]/<source>/"
+        f"bib files:          {tmp_path / 'caches'}/<bib-dir>[-<bib-stem>]/"
         in result.output
     )
 
@@ -483,17 +477,13 @@ def test_config_reports_a_cache_dir_flag_anchored_to_cwd(
 def test_config_verify_output_is_where_verify_writes(
     tmp_path: Path, captured, write_bib
 ) -> None:
-    """The output path `config` prints is the one `verify` writes to."""
+    """The bib folder `config` prints is the one `verify` writes under."""
     write_project_config(tmp_path, 'cache_dir = "caches"\n')
     _load_configs()
     shown = runner.invoke(app, ["config"]).output
-    line = next(ln for ln in shown.splitlines() if ln.startswith("verify output:"))
+    line = next(ln for ln in shown.splitlines() if ln.startswith("bib files:"))
     template = line.split(":", 1)[1].strip()
-    expected = Path(
-        template.replace("<bib-dir>[-<bib-stem>]", "paper").replace(
-            "<source>", "openalex"
-        )
-    )
+    expected = Path(template.replace("<bib-dir>[-<bib-stem>]", "paper")) / "openalex"
 
     bib = write_bib(tmp_path / "paper")
     result = runner.invoke(app, ["verify", str(bib)])
@@ -502,3 +492,38 @@ def test_config_verify_output_is_where_verify_writes(
     assert expected == tmp_path / "caches" / "paper" / "openalex"
     assert (expected / "results.json").is_file()
     assert captured["cache_path"] == expected / "openalex.jsonl"
+
+
+def test_project_ror_client_id_is_ignored_with_a_warning(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    project_dir = tmp_path / "proj"
+    write_project_config(project_dir, '[ror]\nclient_id = "leaked"\n')
+    monkeypatch.chdir(project_dir)
+
+    _load_configs()
+
+    assert "warning: ignoring ror.client_id in" in capsys.readouterr().err
+    assert "ROR_CLIENT_ID" not in os.environ
+
+
+def test_config_reports_the_people_and_organization_sources(
+    tmp_path: Path, monkeypatch
+) -> None:
+    write_user_config(tmp_path, '[ror]\nclient_id = "secret"\n')
+    _load_configs()
+    out = runner.invoke(app, ["config", "--cache-dir", "c"]).output
+    rows = config_rows(out)
+    assert rows["ror.client_id"] == ("user", "(set)")
+    assert "secret" not in out
+    # With a client id the reported default is the faster pacing it allows.
+    assert rows["ror.min_interval"] == ("default", "0.2")
+    assert rows["orcid.min_interval"] == ("default", "0.25")
+    assert rows["orcid.max_retries"] == ("default", "3")
+    assert rows["wikidata.min_interval"] == ("default", "0.5")
+    for source in ("orcid", "ror", "wikidata"):
+        assert f"{source + ' cache:':<19} {tmp_path / 'c' / source}.jsonl" in out
+
+    monkeypatch.delenv("ROR_CLIENT_ID")
+    rows = config_rows(runner.invoke(app, ["config"]).output)
+    assert rows["ror.min_interval"] == ("default", "6.0")

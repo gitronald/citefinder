@@ -7,8 +7,8 @@ deliberately incomplete:
   share of surveyed records that carried it; a record missing any key must not
   crash a consumer.
 - A key whose value was sometimes JSON `null` is typed `X | None`.
-- Keys on fewer than about 5% of records are left out unless a consumer reads
-  them.
+- As a guideline, keys on fewer than about 5% of surveyed records are left
+  out unless a consumer reads them; a few rarer ones are declared.
 - Add a key when a consumer starts reading it, or a nested class when a
   consumer reaches inside a dict-valued field.
 
@@ -22,6 +22,7 @@ from collections import Counter
 from collections.abc import Iterable
 from functools import cache
 from typing import Any, Literal, TypedDict, get_args, get_type_hints, is_typeddict
+from urllib.parse import urlsplit
 
 __all__ = [
     "CacheRow",
@@ -36,7 +37,11 @@ __all__ = [
     "CrossrefSearchMessage",
     "CrossrefWork",
     "CrossrefWorkType",
+    "OpenAlexAffiliation",
     "OpenAlexAuthor",
+    "OpenAlexAuthorIds",
+    "OpenAlexAuthorProfile",
+    "OpenAlexAuthorSearchPage",
     "OpenAlexAuthorship",
     "OpenAlexBiblio",
     "OpenAlexIds",
@@ -319,6 +324,56 @@ class OpenAlexInstitution(TypedDict, total=False):
     lineage: list[str]
 
 
+class OpenAlexAuthorIds(TypedDict, total=False):
+    openalex: str
+    orcid: str | None
+    observed_orcids: list[str]
+
+
+class OpenAlexAffiliation(TypedDict, total=False):
+    institution: OpenAlexInstitution
+    years: list[int]
+
+
+class OpenAlexAuthorProfile(TypedDict, total=False):
+    """An author profile, as `/authors/{id}` returns it.
+
+    Surveyed on 531 profiles of authors on cached works; a key with no
+    percentage was on every one.
+    """
+
+    # --- identity
+    id: str  # `https://openalex.org/A...`
+    orcid: str | None  # `https://orcid.org/...`; 78% non-null
+    ids: OpenAlexAuthorIds
+    observed_orcids: list[str]  # every ORCID seen on the profile's works
+    # --- names
+    display_name: str  # the profile's preferred spelling
+    # Every spelling merged into the profile, `display_name` included.
+    display_name_alternatives: list[str]
+    raw_author_names: list[str]  # bylines as printed, across the profile's works
+    # Can be inverted (`Family, Given`); differs from `display_name` on 67%.
+    full_name: str
+    block_key: str  # OpenAlex's name-matching key, e.g. `j smith`
+    # --- affiliation
+    last_known_institutions: list[OpenAlexInstitution] | None  # null on 2%
+    affiliations: list[OpenAlexAffiliation]
+    # --- output and citations
+    works_count: int
+    cited_by_count: int
+    summary_stats: dict[str, float]  # `h_index`, `i10_index`, `2yr_mean_citedness`
+    counts_by_year: list[dict[str, int]]
+    awards_count: int
+    topics: list[dict[str, Any]]
+    topic_share: list[dict[str, Any]]
+    x_concepts: list[dict[str, Any]]
+    # --- bookkeeping
+    works_api_url: str
+    awards_api_url: str  # 99%
+    created_date: str
+    updated_date: str
+
+
 class OpenAlexAuthorship(TypedDict, total=False):
     author_position: Literal["first", "middle", "last"]
     # Missing on authorships OpenAlex could not link to a profile.
@@ -466,11 +521,24 @@ class OpenAlexMeta(TypedDict, total=False):
     # Newer fields; absent from older cached pages.
     x_query: dict[str, Any]
     cost_usd: float
+    notice: str  # on responses to a request without an API key
 
 
 class OpenAlexSearchPage(TypedDict, total=False):
     meta: OpenAlexMeta
     results: list[OpenAlexWork]
+    group_by: list[dict[str, Any]]
+
+
+class OpenAlexAuthorSearchPage(TypedDict, total=False):
+    """An author search page (`/authors?search=`).
+
+    `OpenAlexClient.author_search_page` selects six fields, so each result is
+    a profile with only those keys.
+    """
+
+    meta: OpenAlexMeta
+    results: list[OpenAlexAuthorProfile]
     group_by: list[dict[str, Any]]
 
 
@@ -547,15 +615,12 @@ class MarcRecord(TypedDict, total=False):
 # --- Drift check ------------------------------------------------------------
 
 
-def _nested_model(hint: Any) -> type | None:
-    """The TypedDict class inside a hint like `X`, `X | None`, or `list[X]`."""
+def _nested_models(hint: Any) -> list[type]:
+    """The TypedDict classes inside a hint like `X`, `X | None`, `list[X]`,
+    or `X | Y`."""
     if is_typeddict(hint):
-        return hint
-    for arg in get_args(hint):
-        found = _nested_model(arg)
-        if found is not None:
-            return found
-    return None
+        return [hint]
+    return [model for arg in get_args(hint) for model in _nested_models(arg)]
 
 
 @cache
@@ -568,7 +633,9 @@ def undeclared_keys(record: Any, model: type, prefix: str = "") -> list[str]:
     """Dotted paths in `record` that `model` does not declare.
 
     Walks dict-valued and list-of-dict-valued keys whose declared type names a
-    nested TypedDict; other values are not inspected. List elements are
+    nested TypedDict; other values are not inspected. Where the type names
+    several (a Crossref envelope's `message` is a work or a search page), the
+    value is measured against the one it fits best. List elements are
     reported with `[]` (`author[].suffix`). The result is sorted and unique,
     so a batch of records can be folded into one set for a drift report:
 
@@ -585,37 +652,55 @@ def undeclared_keys(record: Any, model: type, prefix: str = "") -> list[str]:
         if key not in hints:
             out.add(path)
             continue
-        nested = _nested_model(hints[key])
-        if nested is None:
+        nested = _nested_models(hints[key])
+        if not nested:
             continue
         if isinstance(value, dict):
-            out.update(undeclared_keys(value, nested, f"{path}."))
+            out.update(_best_fit(value, nested, f"{path}."))
         elif isinstance(value, list):
             for item in value:
-                out.update(undeclared_keys(item, nested, f"{path}[]."))
+                out.update(_best_fit(item, nested, f"{path}[]."))
     return sorted(out)
+
+
+def _best_fit(record: Any, models: list[type], prefix: str) -> list[str]:
+    """`undeclared_keys` against whichever of `models` leaves the fewest."""
+    return min((undeclared_keys(record, model, prefix) for model in models), key=len)
 
 
 def _model_for(row: CacheRow) -> tuple[str, type, Any] | None:
     """Which model a cache row's value is measured against.
 
-    Routes by the host in the key and by `/works/` versus `/works?`. Returns
-    `(kind, model, record)` with the Crossref envelope unwrapped, or None for a
-    cached 404 or an uncovered key.
+    Routes by the key's host (any case) and its path: `/works/<id>` against
+    `/works`, `/authors/<id>` against `/authors`. The parsed host and path,
+    not the whole key: another host can hold an API's name, and a DOI or a
+    searched title can hold `/authors/`. Returns `(kind, model, record)` with
+    the Crossref envelope unwrapped, or None for a cached 404 or an uncovered
+    key.
     """
     key, value = row.get("key", ""), row.get("value")
-    if not isinstance(value, dict):
+    if not isinstance(key, str) or not isinstance(value, dict):
         return None
-    page = "/works?" in key
-    if "api.crossref.org" in key and "/works" in key:
+    try:
+        parts = urlsplit(key)
+    except ValueError:
+        return None
+    host, path = parts.netloc.lower(), parts.path
+    if host == "api.crossref.org":
         record = value.get("message")
-        if page:
+        if path == "/works":
             return "crossref-search", CrossrefSearchMessage, record
-        return "crossref-work", CrossrefWork, record
-    if "api.openalex.org" in key and "/works" in key:
-        if page:
+        if path.startswith("/works/"):
+            return "crossref-work", CrossrefWork, record
+    elif host == "api.openalex.org":
+        if path.startswith("/authors/"):
+            return "openalex-author", OpenAlexAuthorProfile, value
+        if path == "/authors":
+            return "openalex-author-search", OpenAlexAuthorSearchPage, value
+        if path == "/works":
             return "openalex-search", OpenAlexSearchPage, value
-        return "openalex-work", OpenAlexWork, value
+        if path.startswith("/works/"):
+            return "openalex-work", OpenAlexWork, value
     return None
 
 
@@ -624,7 +709,8 @@ def cache_drift(rows: Iterable[CacheRow]) -> dict[str, tuple[int, Counter[str]]]
 
     Returns `{kind: (records_checked, Counter(path -> records carrying it))}`
     for the kinds seen (`crossref-work`, `crossref-search`, `openalex-work`,
-    `openalex-search`). Cached 404s and unmodelled endpoints are skipped.
+    `openalex-search`, `openalex-author`, `openalex-author-search`). Cached 404s
+    and unmodelled endpoints are skipped.
     """
     seen: dict[str, tuple[int, Counter[str]]] = {}
     for row in rows:

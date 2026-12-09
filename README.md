@@ -16,26 +16,38 @@ for records that exist in both. Crossref is still available via the
 `crossref` subcommand for its own workflows (book-chapter lookup, the
 canonical published-deposit metadata).
 
+Beside works, it looks up people and organizations: an ORCID iD checked
+against its public record and a person's name, the OpenAlex author profiles
+under a name with what tells namesakes apart, and an organization name
+matched to [ROR](https://ror.org) and [Wikidata](https://www.wikidata.org)
+records. Each returns candidates with their evidence, never a single answer.
+`citefinder.identifiers` gives the canonical URL form of the profile links a
+person record carries.
+
 ## Configuration
 
 OpenAlex works without authentication, but a free API key gives you higher
-limits and tier-specific endpoints. Both Crossref and OpenAlex honor a
-`mailto` for their polite pools (faster responses, higher quotas).
+limits and tier-specific endpoints. A `mailto` puts Crossref requests in its
+polite pool, which allows a higher request rate. OpenAlex accepts a `mailto`
+too, but it changed neither the budget nor the cost of a call when measured
+([docs/openalex.md](docs/openalex.md)).
 
 - OpenAlex docs: https://developers.openalex.org/
 - Sign up / generate an OpenAlex key: https://openalex.org/login?redirect=/settings/api-key
 
 The CLI reads its settings from two TOML files plus the environment:
 
-- **Project config** — `citefinder.toml`, or a `[tool.citefinder]` table in
-  `pyproject.toml`, found by walking up from the working directory. The
-  nearest one wins; in one directory `citefinder.toml` beats
-  `pyproject.toml`. Meant to be committed: where a repo's caches go, which
-  polite-pool address it uses.
+- **Project config** — a `[tool.citefinder]` table in `pyproject.toml`, or a
+  `citefinder.toml` for a repo with no `pyproject.toml` (a paper's LaTeX
+  repo, say), found by walking up from the working directory. No new file is
+  needed where a `pyproject.toml` exists. The nearest one wins; in one
+  directory `citefinder.toml` beats `pyproject.toml`. Meant to be committed: where a repo's caches go, which
+  contact address it sends.
 - **User config** — `~/.config/citefinder/config.toml` (honors
   `$XDG_CONFIG_HOME`). Per machine: credentials and personal defaults.
 
-Both take the same keys; every one is optional:
+Both take the same keys; every one is optional. As a `citefinder.toml` or the
+user config:
 
 ```toml
 cache_dir = "data/citefinder"   # relative: to this file's directory
@@ -59,6 +71,19 @@ min_interval = 1.0
 [loc]                           # Library of Congress; no contact parameter
 max_retries = 3
 min_interval = 1.0
+
+[orcid]                         # ORCID public API; anonymous, no contact sent
+max_retries = 3
+min_interval = 0.25
+
+[ror]                           # ROR affiliation matching
+client_id = "your-ror-client-id"  # user config or .env only, like api_key
+max_retries = 3
+min_interval = 6.0              # the default anonymously; 0.2 with a client id
+
+[wikidata]                      # Wikidata entity search; no contact sent
+max_retries = 3
+min_interval = 0.5
 ```
 
 In `pyproject.toml` the same keys sit under `[tool.citefinder]`,
@@ -69,26 +94,30 @@ Precedence, highest first:
 | Source | Names |
 |---|---|
 | CLI flag | `--cache`, `--out`, `--cache-dir`, `--api-key`, `--mailto`, `--max-retries`, `--min-interval` |
-| Shell environment, then a project-local `.env` (cwd or any parent) | `CITEFINDER_CACHE_DIR`, `OPENALEX_API_KEY`, `OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `OPENLIBRARY_MAILTO`, and `<SOURCE>_MAX_RETRIES` / `<SOURCE>_MIN_INTERVAL` for `OPENALEX`, `CROSSREF`, `OPENLIBRARY`, and `LOC` |
-| Project config | `citefinder.toml` or `[tool.citefinder]` in `pyproject.toml` |
+| Shell environment, then a project-local `.env` (cwd or any parent) | `CITEFINDER_CACHE_DIR`, `OPENALEX_API_KEY`, `OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `OPENLIBRARY_MAILTO`, `ROR_CLIENT_ID`, and `<SOURCE>_MAX_RETRIES` / `<SOURCE>_MIN_INTERVAL` for `OPENALEX`, `CROSSREF`, `OPENLIBRARY`, `LOC`, `ORCID`, `ROR`, and `WIKIDATA` |
+| Project config | `[tool.citefinder]` in `pyproject.toml`, or `citefinder.toml` |
 | User config | `~/.config/citefinder/config.toml` |
-| Built-in default | `~/.cache/citefinder/` for lookups, `data/citefinder/` under cwd for `verify`, 3 retries, `0.1` s / `0` s pacing |
+| Built-in default | `~/.cache/citefinder/` for lookups, none for `verify` and `build-bib` (they stop and ask for a cache directory), 3 retries, and each source's own pacing (see [Rate limits and retries](#rate-limits-and-retries)) |
 
 **`cache_dir`** is the one directory every cache path derives from. `doi`,
 `search`, and the `crossref` subcommands write `<cache_dir>/<source>.jsonl`;
 `verify` writes its output under `<cache_dir>/<bib-dir>[-<bib-stem>]/<source>/`
 (`<bib-dir>` is the directory holding the `.bib`; see [CLI usage](#cli-usage)).
-When nothing sets it, lookups use `~/.cache/citefinder/` and `verify` uses
-`data/citefinder/` under the working directory. A relative `cache_dir` in a
+When nothing sets it, lookups use `~/.cache/citefinder/`. `verify` and
+`build-bib` have no default: they write a folder per bib file, and exit 2
+naming the ways to set a root (`--cache-dir`, `CITEFINDER_CACHE_DIR`, or
+`cache_dir` in a config file) rather than choose a place in the working
+directory. `verify --out DIR` needs no root: its fallback is then the shared
+cache under `~/.cache/citefinder/`. A relative `cache_dir` in a
 config file resolves against that file's directory, so `data/citefinder` in a
-repo's `citefinder.toml` means the repo's `data/citefinder` from any working
+repo's project config means the repo's `data/citefinder` from any working
 directory inside it; a relative `--cache-dir` or `CITEFINDER_CACHE_DIR`
 resolves against the working directory, as flags do. An explicit `--cache`
 (lookups) or `--out` (`verify`) always wins.
 
 **Keep secrets out of the project config.** It is meant to be committed, so
-an `api_key` there is ignored with a warning — put it in `.env` or the user
-config. `mailto` is fine to commit. The user config is plain text; if your
+an `api_key` or a ROR `client_id` there is ignored with a warning — put it
+in `.env` or the user config. `mailto` is fine to commit. The user config is plain text; if your
 environment is shared, `chmod 600 ~/.config/citefinder/config.toml` so it's
 only readable by you.
 
@@ -129,12 +158,13 @@ from citefinder import (
     OpenAlexClient,
     datacite_registrar,
     is_arxiv_doi,
+    openalex_to_author,
     reconstruct_abstract,
 )
 
 openalex = OpenAlexClient(
     cache_path="~/.cache/citefinder/openalex.jsonl",
-    mailto="you@example.com",  # opts into OpenAlex's polite pool — faster, higher quota
+    mailto="you@example.com",  # optional contact; no measured effect on OpenAlex
 )
 
 # Single DOI (works for arXiv DOIs that Crossref doesn't index)
@@ -155,12 +185,77 @@ abstract = reconstruct_abstract(work) if work else None
 # Helpers for routing logic: DataCite DOIs are never in Crossref
 assert is_arxiv_doi("10.48550/arXiv.2410.21554")
 assert datacite_registrar("10.5281/zenodo.123") == "Zenodo"
+
+# An author's profile, by OpenAlex author ID (bare, or the URL a work's
+# `authorships[i].author.id` carries) or by ORCID. Returns the raw record;
+# `openalex_to_author` keeps the fields a name check reads.
+record = openalex.lookup_author("https://openalex.org/A5012345678")
+profile = openalex_to_author(record)
+if profile is not None:
+    print(profile.display_name, profile.display_name_alternatives, profile.orcid)
 ```
 
-The `mailto` argument is optional but recommended: it puts requests into
-OpenAlex's [polite pool](https://docs.openalex.org/how-to-use-the-api/rate-limits-and-authentication#the-polite-pool)
-for faster responses. The cache key strips `mailto` so changing it doesn't
-invalidate prior entries.
+A work record embeds only an author's ID, profile name, and ORCID. The profile
+adds what settles a name question the work cannot: the spelling the author's
+profile prefers today, every spelling OpenAlex has merged into it
+(`display_name_alternatives`), and the last known institutions. `AuthorProfile`
+holds `id`, `display_name`, `display_name_alternatives`, `orcid`,
+`works_count`, and `last_known_institutions` (names only). Every form of an
+author ID shares one cache entry under `/authors/A…`; an ORCID lookup has its
+own entry and also files the profile under its ID. A profile is OpenAlex's
+automated disambiguation, so read it as evidence for a byline check, not as
+the name to write.
+
+That disambiguation can also split one person across several author IDs,
+most often through a duplicate record of one paper that mints a new ID for
+every author on it. `find_fragments` starts from one profile and looks for
+the others:
+
+```python
+from citefinder import OpenAlexClient, find_fragments
+
+openalex = OpenAlexClient(cache_path="data/citefinder/openalex.jsonl")
+report = find_fragments(openalex, "A5012345678")  # an author ID or an ORCID
+if report is not None:
+    for candidate in report.candidates:
+        result = candidate.assessment
+        print(candidate.profile.id, result.verdict, result.reason)
+    print(report.counts(), report.credits_before, report.credits_after)
+
+# The two requests under it
+profiles = openalex.search_authors("Jane Doe", rows=25)  # summary fields only
+works = openalex.author_works("A5012345678")  # the first 200, trimmed
+```
+
+It searches for profiles under a compatible name (any order, initials,
+diacritics folded), sets aside those with a different ORCID, and compares the
+works of the rest with the anchor's. Each candidate gets a verdict:
+`likely-fragment` (the same ORCID, a work with the title of one of the
+anchor's on another record, or co-authors in common), `possible` (the name
+and a field or an institution match, and the works settle nothing),
+`different`, or `unchecked` (the name matches and `max_candidates` stopped
+before its works were read). A name match alone never makes a fragment, and
+nothing is merged or renamed: the report is for an editor to read. For a
+duplicate title, `DuplicateTitle.doi_on` says which record carries the DOI,
+which is the one to cite. `citefinder.fragments` also holds the parts:
+`match_names` (the name comparison), `assess` (one candidate against an
+`Anchor`), and `same_name_pairs` (profiles under different IDs whose names
+match in full).
+
+An author search costs ten times a works list against OpenAlex's daily
+budget, and a profile lookup is free, so `find_fragments` makes at most
+`max_searches` (default 3) searches and reads at most `max_candidates`
+(default 50) works lists, full-name matches and the smallest profiles first.
+Search results keep six summary fields and each works page is trimmed to the
+fields compared before it is cached, since a whole work is about 8 KB of
+mostly affiliation strings. Pass `refresh=True` to fetch the searches and
+works lists again: a cached search does not learn that OpenAlex has since
+merged or split a profile.
+
+The `mailto` argument is optional. OpenAlex's documentation no longer
+describes a polite pool, and a measured request with a `mailto` had the same
+budget and cost as one without ([docs/openalex.md](docs/openalex.md)). The
+cache key strips `mailto`, so changing it doesn't invalidate prior entries.
 
 ### Crossref
 
@@ -169,7 +264,7 @@ from citefinder import CrossrefClient
 
 client = CrossrefClient(
     cache_path="~/.cache/citefinder/crossref.jsonl",
-    mailto="you@example.com",  # opts into Crossref's polite pool — faster, higher quota
+    mailto="you@example.com",  # Crossref's polite pool: a higher request rate
 )
 
 # Single DOI
@@ -183,13 +278,14 @@ hits = client.search_bibliographic("Wolfowicz hate speech meta-analysis", rows=3
 chapter = client.lookup_book_chapter("10.1017/9781108890960", 5)
 ```
 
-Crossref and OpenAlex both honor `mailto` for their polite pools; the cache
-key strips it on either side, so rotating the email doesn't invalidate prior
-entries.
+Crossref honors `mailto` for its polite pool; OpenAlex accepts one with no
+measured effect. The cache key strips it on either side, so rotating the
+email doesn't invalidate prior entries.
 
 OpenAlex's schema differs from Crossref. The record shapes are declared as
-`TypedDict`s in `citefinder.models` (`CrossrefWork`, `OpenAlexWork`, and their
-nested parts; the model is rough and grows as fields get used), and
+`TypedDict`s in `citefinder.models` (`CrossrefWork`, `OpenAlexWork`,
+`OpenAlexAuthorProfile`, `OpenAlexAuthorSearchPage`, and their nested parts;
+the model is rough and grows as fields get used), and
 `citefinder drift <cache.jsonl>` lists what the records in a cache carry that
 the model does not. Quick map of the fields verify uses:
 
@@ -294,6 +390,29 @@ for entry in parse_entries(open("refs.bib").read()):
 
 Each `Result` reports a `Status` (matched / probable / mismatch / doi-not-found / not-indexed / unmatched / skip-source / error) plus the four signals — title, year, first-author surname, container — that drove the verdict. `BibCitation` and `Work` are the canonical shapes; `crossref_to_work` and `openalex_to_work` adapt source-specific JSON into `Work`. See `citefinder/signals.py` for the signal-check thresholds.
 
+### Building a bib from cached records
+
+`verify` checks a bib against the sources; `build_bib` goes the other way, from cached lookups to entries. It makes no network request, so the same DOI list, caches, and corrections give the same bib:
+
+```python
+from pathlib import Path
+
+from citefinder import build_bib, render_bib
+from citefinder.build import cached_lookups, read_dois
+from citefinder.cache import read_records
+
+build = build_bib(
+    read_dois(open("dois.txt").read()),
+    cached_lookups(read_records(Path("crossref.jsonl")), "crossref"),
+    cached_lookups(read_records(Path("openalex.jsonl")), "openalex"),
+)
+print(render_bib(build.entries))
+for entry, name, field in build.inferred():
+    print(entry.key, name, field.reason)  # every value a rule guessed
+```
+
+Crossref's fields are used where Crossref has the DOI, and OpenAlex's where it does not or where Crossref lacks a field. Each field is a `BuiltField` with its `source`, its record `path`, and a label: `copied` (as in the record), `normalized` (cleaned, with nothing guessed: entities, dashes, inline tags, a joined subtitle), `inferred` (a rule that can be wrong: a family name split from an OpenAlex name string, a print year chosen over an online one, a title's case restored), or `override` (from a file of checked corrections). An inferred field keeps the record's own value and what the other source gave. [docs/build-bib.md](docs/build-bib.md) has the field table, how often each rule fires, and the corrections file.
+
 ### Book metadata by ISBN
 
 Most trade books have no DOI, so Crossref and OpenAlex return `unmatched` or a same-word article, and the fields a book citation needs — full title with subtitle, publisher or imprint, place of publication, year — go unchecked. `book_record` runs the chain a librarian would: the ISBN to an [Open Library](https://openlibrary.org) edition, its Library of Congress Control Number to the [Library of Congress](https://www.loc.gov) catalog record (the Cataloging in Publication data printed on the copyright page), merged field by field with the catalog winning:
@@ -315,6 +434,58 @@ Every field is a `BookField` carrying its `source`: `loc` for the catalog record
 
 `verify_entry(entry, source, books=BookLookup(openlibrary, loc))` uses the chain for `@book`, `@inbook`, and `@incollection` entries that carry an `isbn` and no `doi` (`method="isbn"`), checking title, year, and first contributor as the DOI path does and filling `Result.suggestions` with what the bib should add or change (a missing `location`, a dropped subtitle) and where each value came from. A bib `publisher` that names only the imprint is not flagged. A chapter entry is checked as its container: `booktitle` and `editor` stand in for `title` and `author`. Entries without an `isbn` keep their source verdict and get Open Library search hits as `candidates`, each with an `isbn` to confirm.
 
+### People and organizations
+
+```python
+from citefinder import (
+    OpenAlexClient,
+    OrcidClient,
+    RorClient,
+    WikidataClient,
+    find_person,
+    verify_orcid,
+)
+from citefinder.identifiers import misplaced, normalize, valid_orcid
+
+# An ORCID iD: check digit, public record, and the record's names
+check = verify_orcid(
+    "0000-0002-1825-0097", "Josiah Carberry", OrcidClient(cache_path="orcid.jsonl")
+)
+check.verdict  # OrcidVerdict.OK
+check.names  # OrcidNames(given='Josiah', family='Carberry', credit=None, other=[...])
+valid_orcid("0000-0002-1825-0098")  # False: the check digit is wrong, no request made
+
+# The OpenAlex profiles under a name, the leading ones read in full
+report = find_person(
+    OpenAlexClient(cache_path="openalex.jsonl"),
+    "Jane Doe",
+    institution="Example University",
+    since=2022,
+    coauthors=["John Roe"],
+)
+for candidate in report.candidates:
+    print(candidate.display_name, candidate.orcid, candidate.last_known_institutions)
+
+# An organization name or a whole affiliation string
+RorClient(cache_path="ror.jsonl").match_affiliation(
+    "Dept. of Physics, Stanford University"
+)
+WikidataClient(cache_path="wikidata.jsonl").lookup("Stanford University")
+
+# Profile links in canonical form; what does not parse comes back unchanged
+normalize("twitter", "@jane_doe")  # 'https://x.com/jane_doe'
+normalize("linkedin", "linkedin.com/in/jane-doe/?utm_source=share")
+misplaced("website", "https://www.linkedin.com/in/jane-doe")  # 'linkedin'
+```
+
+`verify_orcid` reads `/v3.0/{iD}/personal-details` from ORCID's public API, anonymously, and judges the record's names against the name on the family name, since records split names in ways the fields do not promise (a whole name under given names, a middle name under family name). Its verdicts: `ok` (the name matches, or the family name matches and an other name on the record matches in full), `name-partial` (the family name matches and the rest differs, or an other name on the record matches while the family name does not), `name-absent` (the record hides its names), `name-mismatch`, `not-found`, `bad-checksum`, and `error` (the request failed). Names are compared with the same folding and initials rule as `author-fragments` (`fragments.match_names`).
+
+`find_person` searches author profiles by name, then reads the profile (its topics) and the first works page of each leading candidate: the most recent works, and the works shared with each named co-author, each with a `match` of `strong` or `weak` (an initial or a partial name, which any namesake satisfies). The `institution` hint matches whole words in order, so `Sample` finds `Sample Institute` and `Sam` does not. `name_match` is the best match over every spelling on a profile, and `display_name_match` the preferred spelling's alone; a profile whose preferred name does not match while another spelling does has usually absorbed other people's works.
+
+`RorClient.match_affiliation` uses ROR's affiliation matcher, which also parses a whole affiliation line; each `RorCandidate` carries the score, the matching type, and whether ROR `chosen` it. Anonymous requests are paced at one per six seconds (ROR allows 50 in five minutes); a client id from ROR, passed as `client_id` or set as `ROR_CLIENT_ID`, raises the limit and goes in a header, never a cache key. `WikidataClient.lookup` searches labels and aliases and reads each hit's website (P856), countries (P17), and ROR id (P6782), at most three requests. A label match is not identity for either: read the description, country, and website before taking a candidate.
+
+None of these sends a personal contact: ORCID asks for none, and ROR and Wikidata get the package's User-Agent.
+
 ### Bib ↔ table
 
 A `.bib` file can be loaded into a wide polars DataFrame (one row per entry, one column per field) for inspection or bulk editing, then serialized back:
@@ -335,6 +506,25 @@ new_bib = table_to_bib(df)  # back to .bib, null cells skipped
 citefinder doi 10.48550/arXiv.2410.21554 --mailto you@example.com
 citefinder search "Backstabber's Knife Collection" --rows 3
 
+# OpenAlex author profiles
+citefinder author A5012345678                            # summary fields, by author ID (bare or URL)
+citefinder author 0000-0002-1825-0097                    # ...or by ORCID
+citefinder author A5012345678 --raw                      # the whole OpenAlex record
+citefinder authors-from-cache data/citefinder/paper/openalex/openalex.jsonl  # every author on a run's works, as TSV
+citefinder authors-from-cache data/citefinder/paper/openalex/openalex.jsonl --same-names  # pairs of IDs whose names match in full
+citefinder author-fragments A5012345678                  # other profiles that may be this author, each assessed
+citefinder author-fragments A5012345678 --all            # ...listing the `different` and `unchecked` ones too
+citefinder author-fragments A5012345678 --refresh        # ...refetching what the cache holds
+
+# People and organizations
+citefinder orcid 0000-0002-1825-0097 --name "Josiah Carberry"   # iD, record, and name check
+citefinder orcid 0000-0002-1825-0097 --offline           # check digit only, no request
+citefinder person "Jane Doe"                             # OpenAlex profiles under the name
+citefinder person "Jane Doe" --institution "Example University" --since 2022 --coauthor-of "John Roe"
+citefinder ror "Stanford University"                     # ROR affiliation matching
+citefinder ror "Dept. of Physics, Stanford University, Stanford, CA"   # ...a whole affiliation line
+citefinder wikidata "Stanford University"                # Wikidata items with website, country, ROR id
+
 # Crossref
 citefinder crossref doi 10.1126/science.aap9559 --mailto you@example.com
 citefinder crossref search "Wolfowicz hate speech meta-analysis" --rows 3
@@ -346,6 +536,11 @@ citefinder verify refs.bib --source crossref             # ...or against Crossre
 citefinder verify refs.bib --out path/to/output/dir/     # custom output directory
 citefinder verify refs.bib --no-fallback                 # skip the shared cache; read only this run's
 citefinder verify refs.bib --books                       # + check @book/@inbook/@incollection by ISBN
+
+# .bib from cached records (no network; see docs/build-bib.md)
+citefinder build-bib paper/refs.bib                      # DOIs from <cache-dir>/paper/dois.txt
+citefinder build-bib paper/refs.bib --strict             # fail, writing nothing, on any guessed field
+citefinder build-bib paper/refs.bib --dois dois.txt --overrides fixes.toml
 
 # Books by ISBN: Open Library, then the Library of Congress
 citefinder isbn 978-0-374-61932-9                        # merged record, each field with its source
@@ -381,7 +576,7 @@ citefinder install --local                                  # ...or the current 
 citefinder install --check                                  # status table; exits 1 unless ok
 ```
 
-`verify` walks each entry: if a `doi` field is present it resolves the DOI; otherwise it searches by author + title + year. Each result is checked against four signals (title, year, first-author surname, container) and bucketed by status. Output goes to `<cache_dir>/<bib-dir>[-<bib-stem>]/<source>/` — `data/citefinder/` under the working directory when no `cache_dir` is set (see [Configuration](#configuration)): a `<source>.jsonl` cache and a structured `results.json`. `<bib-dir>` is the name of the directory holding the `.bib`, and the `-<bib-stem>` suffix is added for any file not named `refs.bib`, so `paper/refs.bib` lands in `paper/` and `paper/extra.bib` in `paper-extra/` — same-named bibliographies in different directories never share an output directory. Re-running is cheap — every cache hit is served from disk.
+`verify` walks each entry: if a `doi` field is present it resolves the DOI; otherwise it searches: Crossref by author + title + year, OpenAlex (the default source) by title alone, with the author and year checked against each hit. Each result is checked against four signals (title, year, first-author surname, container) and bucketed by status. Output goes to `<cache_dir>/<bib-dir>[-<bib-stem>]/<source>/`: a `<source>.jsonl` cache and a structured `results.json`. There is no default cache directory for a bib file, so set one (see [Configuration](#configuration)) or pass `--out`. `<bib-dir>` is the name of the directory holding the `.bib`, and the `-<bib-stem>` suffix is added for any file not named `refs.bib`, so `paper/refs.bib` lands in `paper/` and `paper/extra.bib` in `paper-extra/`. Two bib files can still resolve to one folder under one root (`a/paper/refs.bib` and `b/paper/refs.bib`), and nothing detects it: they would share one `results.json`, DOI list, overrides, and provenance. Give each its own `--cache-dir`, or `--out` for a `verify` report alone. Re-running is cheap — every cache hit is served from disk.
 
 Read `results.json` by `method` × `status`:
 
@@ -396,24 +591,38 @@ Read `results.json` by `method` × `status`:
 
 With `--books`, a book entry that has an `isbn` and no `doi` is checked against its catalog record instead of searched for (`method=isbn`), and each such result carries `suggestions` — fields the bib should add or change, each with the `source` it came from and whether it is `confirmed` by a catalog or only offered by a retailer-fed record. The Open Library and Library of Congress caches land beside the source cache in the output directory. `isbn` prints the same merged record for one ISBN, with the URL of each source's record. See [Book metadata by ISBN](#book-metadata-by-isbn).
 
+`author` prints one OpenAlex author profile as JSON: `id`, `display_name`, `display_name_alternatives`, `orcid`, `works_count`, and `last_known_institutions`, or the whole record with `--raw`. It takes an author ID or an ORCID, not a name; anything else exits 2 without a request. `authors-from-cache` takes an OpenAlex cache (typically a `verify` run's `openalex.jsonl`), collects every distinct author ID on its DOI lookups — search pages are skipped, since most of their hits are not the cited work — and prints one tab-separated row per author (`id` as the work carries it, `display_name`, `alternatives`, `orcid`), with progress on stderr. Only works in that file are walked: a work `verify` answered from the shared fallback is not in it, so its authors have no row. It makes one request per author not yet cached and stores the profiles, cached 404s included, in the same file, so a re-run answers from disk and a run stopped by a rate limit resumes where it stopped. Like `verify`, it reads the shared `<cache_dir>/openalex.jsonl` as a read-only fallback for the profiles unless `--no-fallback` is given. Its summary counts the pairs of author IDs whose names match in full (any order, diacritics folded), and `--same-names` prints those pairs (`id_a`, `name_a`, `id_b`, `name_b`) in place of the table, with no further request: each is one person under two profiles or two namesakes.
+
+`author-fragments` gathers the evidence for which, and can end at `possible` or `unchecked`. It takes an author ID or an ORCID, searches OpenAlex for profiles under a compatible name, sets aside those with a different ORCID, and compares the works of the rest with the anchor's. It prints JSON: the `anchor`, the `searches` made, the `candidates` with a `verdict`, a `reason`, and the `evidence` (duplicate titles with `doi_on` naming the record that carries the DOI, shared co-authors out of how many, the works compared out of how many the candidate has, shared fields and institutions), `counts` of every profile returned by how it was settled, and a `budget` with the searches, works lists, and network calls made and the credit balance before and after. `likely-fragment` and `possible` candidates are listed; `different` and `unchecked` ones are counted, and listed with `--all`. `--max-searches` (default 3) and `--max-candidates` (default 50) cap the cost, and the stderr summary says what each left out, when a search returned fewer profiles than matched, and when the anchor's name gave nothing to search. Everything is cached, so a re-run is free; `--refresh` fetches the searches and works lists again.
+
+`orcid` prints the iD's `verdict`, a `detail`, its `url`, and the record's public `names`, and exits 1 on `bad-checksum`, `not-found`, `name-mismatch`, or `error`; `--offline` stops after the check digit and writes nothing. `person` prints the name search's candidates as JSON (ORCID, last known institutions, works count, `name_match`, `display_name_match`, `institution_match`, and for the first `--max-candidates`, default 5, topics, `recent` works, and `shared_works` per `--coauthor-of` name), with a summary on stderr saying what it left out. `ror` prints the `chosen` ROR id (null when ROR chose none) and the ranked `candidates`; `wikidata` prints the hits with how each matched. Both exit 1 when nothing matches. All four cache what they fetch under `<cache_dir>/<source>.jsonl` (`orcid`, `openalex`, `ror`, `wikidata`), and none merges or writes a choice back.
+
 `bib-to-table` and `table-to-bib` are inverses: the first turns a `.bib` into a wide table (terminal view by default, `--csv` for piping), the second reads such a CSV back into a `.bib`. Useful for spreadsheet-style review or bulk edits before regenerating the file. The round-trip is lossless on data; within-entry field order and source-file formatting are not preserved. Input that cannot round-trip — a bib field named `key` or `entry_type`, a cell with unbalanced braces — is refused with an error and exit 1 rather than written out with data silently lost.
+
+`build-bib` writes the `.bib` and, under the cache root in the directory `verify` uses for that bib, a `provenance.jsonl` with one line per entry: every field, where it came from, and whether it was copied, normalized, inferred, or overridden. It ends by listing each inferred field with its reason. A fix goes in `overrides.toml` in that directory, keyed by DOI with a `field`, a `value`, and a `reason`, and the field is labeled `override` on the next build. The build reads only cached lookups: a DOI that was never looked up is an error naming the command to run.
 
 ### CLI arguments
 
-- `--cache PATH` — JSONL cache path. Defaults to `<cache_dir>/openalex.jsonl`
-  for top-level commands and `<cache_dir>/crossref.jsonl` for `crossref`
-  subcommands, with `cache_dir` falling back to `~/.cache/citefinder/`.
-  Separate files so sources don't mix. Overrides `--cache-dir`.
+- `--cache PATH` — JSONL cache path. Defaults to `<cache_dir>/<source>.jsonl`
+  for the source the command asks: `openalex.jsonl` for the top-level
+  lookups and `person`, `crossref.jsonl` for the `crossref` subcommands, and
+  `orcid.jsonl`, `ror.jsonl`, and `wikidata.jsonl` for those commands, with
+  `cache_dir` falling back to `~/.cache/citefinder/`. Separate files so
+  sources don't mix. Overrides `--cache-dir`.
 - `--cache-dir DIR` — Directory the cache path derives from; for `verify`,
-  the directory its `<bib-dir>[-<bib-stem>]/<source>/` output goes under. Also
+  the directory its `<bib-dir>[-<bib-stem>]/<source>/` output goes under, and
+  for `build-bib` the directory holding both the shared caches it reads and
+  the bib's `<bib-dir>[-<bib-stem>]/` files. Also
   `CITEFINDER_CACHE_DIR` in the env or `cache_dir` in a project or user
-  config. For per-project caches, set it once in the project config rather
+  config. `verify` and `build-bib` require one of these. For per-project caches, set it once in the project config rather
   than passing a flag on every command — see
   [Configuration](#configuration).
-- `--rows N` *(search only)* — Number of results to return. Default `3`.
-- `--mailto EMAIL` — Opts the request into the source's polite pool (both
-  OpenAlex and Crossref honor it): faster responses and a higher quota.
-  Sent as a `?mailto=…` query param; stripped from the cache key, so
+- `--rows N` *(`search`, `crossref search`, `person`, `ror`, `wikidata`)* —
+  Number of results to return or candidates to read. The default differs by
+  command; see its `--help`.
+- `--mailto EMAIL` — Contact address for the source. It puts a Crossref
+  request in the polite pool (a higher request rate); OpenAlex accepts it
+  with no measured effect. Sent as a `?mailto=…` query param; stripped from the cache key, so
   rotating the email doesn't invalidate prior entries. Also `OPENALEX_MAILTO`
   / `CROSSREF_MAILTO` in the env or `mailto` in `config.toml`; `verify`
   reads the one for whichever `--source` it runs against.
@@ -422,12 +631,17 @@ With `--books`, a book entry that has an `isbn` and no `doi` is checked against 
   in the env or a `.env` file (loaded from cwd or any parent). Sent as
   `Authorization: Bearer <key>` so it never lands in cache keys, URL logs,
   or referer headers.
+- `--recent N` *(`person`)* — Recent works to list per candidate.
+- `--client-id ID` *(`ror`)* — ROR client id, which raises the rate limit.
+  Also `ROR_CLIENT_ID` in the env or `client_id` under `[ror]` in the user
+  config.
 - `--max-retries N` — Retries after a `429`/`502`/`503`/`504` response;
   `0` disables. Default `3`. Also `OPENALEX_MAX_RETRIES` /
   `CROSSREF_MAX_RETRIES` in the env or `max_retries` in `config.toml`.
 - `--min-interval SECONDS` — Minimum gap between consecutive requests.
   Default `0.1` for OpenAlex; for Crossref `1.0`, or `0.34` with a `mailto`
-  set; `1.0` for Open Library and the Library of Congress. Also
+  set; `1.0` for Open Library and the Library of Congress; `0.25` for ORCID;
+  `6.0` for ROR, or `0.2` with a client id; `0.5` for Wikidata. Also
   `OPENALEX_MIN_INTERVAL` / `CROSSREF_MIN_INTERVAL` in the env or
   `min_interval` in `config.toml`.
   `verify` reads the variables for whichever `--source` it runs against.
@@ -470,17 +684,15 @@ citefinder install --force          # overwrite a file citefinder didn't generat
 ```
 
 Because the body is fetched rather than copied, the instructions an agent reads
-always come from the version of citefinder that is actually installed. The
-failure this design removes was a hand-copied skill still documenting a pre-0.4
-CLI in a repo whose lockfile pinned 0.4.2 — with no copy, there is nothing to
-fall out of date.
+always come from the version of citefinder that is actually installed: with no
+copy, there is nothing to fall out of date.
 
 The stub carries a stamp in its frontmatter, naming the versions and mode it was
 rendered for:
 
 ```yaml
 metadata:
-  version: "1.1.0"
+  version: "1.2.0"
   pkgskills-host: "citefinder"
   pkgskills-host-version: "0.14.1"
   pkgskills-version: "0.6.3"
@@ -503,9 +715,9 @@ citefinder install            # re-materialize if it reports drift
 Add `--local` to both commands when the stub is vendored in a repo. A file at
 the target path that citefinder did not generate (no stamp) is never
 overwritten without `--force`, so a hand-authored skill of the same name is
-safe. A stub written by a release before citefinder adopted pkgskills reports
-`foreign`; `install --force` replaces it. A stub stamped by a release that used
-the older HTML comment reports `drifted`, and a plain `install` refreshes it. To change the skill's content, edit
+safe. For a stub an older release wrote, `install --force` replaces one
+reported as `foreign` and a plain `install` refreshes one reported as
+`drifted`. To change the skill's content, edit
 `citefinder/prompts/skills/use-citefinder/` and release — there is no
 `.claude/` copy to re-sync.
 
@@ -559,9 +771,11 @@ How a merge decides:
 - **A newer 404 replaces a record**, and the count is reported every run.
   `--keep-records` makes that never happen, for when a transient upstream
   failure is the likelier explanation than a real retraction.
-- **Inputs are never modified.** `merge` only rewrites
-  `<cache-dir>/<source>.jsonl`, so every per-run cache stays intact and the
-  merge is repeatable. `compact` rewrites the one file it is given, and keeps
+- **Per-run caches are never modified.** `merge` only rewrites the shared
+  `<cache-dir>/<source>.jsonl` files, which are inputs too, so every per-run
+  cache stays intact and the merge is repeatable. A shared file that holds
+  only another source's rows is rewritten without them once they are filed
+  where they belong. `compact` rewrites the one file it is given, and keeps
   rows from neither API rather than dropping them.
 - **Writes are atomic**: a temporary file moved over the target, never an
   in-place rewrite that could race an appender. Both commands are a dry run
@@ -569,7 +783,9 @@ How a merge decides:
 
 Do not merge while a lookup or `verify` run is writing into the same
 directory: the merge reads a moving target, and rows appended after it started
-are simply not in the output. Re-running it afterwards picks them up.
+are not in the output. A row appended to a per-run cache is still in that
+file, and the next merge picks it up. A row appended to a shared file between
+the read and the replacement is lost with the file the merge replaced.
 
 ## Why JSONL?
 

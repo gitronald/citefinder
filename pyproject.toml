@@ -1,7 +1,7 @@
 [project]
 name = "citefinder"
-version = "0.14.3"
-description = ""
+version = "0.15.0"
+description = "Look up references, books, people, and organizations with local JSONL caching"
 authors = [
     {name = "gitronald", email = "gitronald@users.noreply.github.com"}
 ]
@@ -28,7 +28,7 @@ citefinder = "citefinder.host:HOST"
 
 # repotemplates release stamp, set by init.sh and install-template; inert to consumers.
 [tool.repotemplates]
-version = "0.15.0"
+version = "0.21.1"
 
 [build-system]
 # Floor matches the dev-group pin so the wheel test uses the release backend
@@ -103,7 +103,5 @@ skip_empty = true
 fail_under = 97
 exclude_lines = [
     "pragma: no cover",
-    "if __name__ == .__main__.:",
-    "raise NotImplementedError",
     "if TYPE_CHECKING:",
 ]

@@ -183,6 +183,37 @@ def test_lookup_lccn_200_without_record_is_none(
     assert session.get.call_count == 1
 
 
+SRU_DIAGNOSTIC = """<?xml version="1.0"?>
+<zs:searchRetrieveResponse xmlns:zs="http://www.loc.gov/zing/srw/">
+  <zs:version>1.1</zs:version>
+  <zs:diagnostics>
+    <diagnostic xmlns="http://www.loc.gov/zing/srw/diagnostic/">
+      <uri>info:srw/diagnostic/1/16</uri>
+      <details>bath.isbn</details>
+      <message>Unsupported index</message>
+    </diagnostic>
+  </zs:diagnostics>
+</zs:searchRetrieveResponse>"""
+
+
+def test_an_sru_diagnostic_is_an_error_and_is_not_cached(
+    setup: tuple[LocClient, MagicMock], mock_response
+) -> None:
+    """The gateway could not run the query; that is not "no such book"."""
+    client, session = setup
+    response = mock_response(200)
+    response.content = SRU_DIAGNOSTIC.encode()
+    session.get.return_value = response
+    with pytest.raises(ValueError, match="Unsupported index: bath.isbn"):
+        client.lookup_isbn("9780374619329")
+    # Asked again, not answered from a cached miss.
+    with pytest.raises(ValueError):
+        client.lookup_isbn("9780374619329")
+    assert session.get.call_count == 2
+    # The standalone parser still reads a document with no record as `None`.
+    assert parse_marcxml(SRU_DIAGNOSTIC) is None
+
+
 def test_lookup_isbn_queries_by_isbn(
     setup: tuple[LocClient, MagicMock], mock_response
 ) -> None:
