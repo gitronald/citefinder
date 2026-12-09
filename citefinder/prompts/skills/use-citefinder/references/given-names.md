@@ -14,10 +14,9 @@ Two traps when reading the cache by hand:
 - **Cache rows are wrapped.** Each JSONL line is `{"key": <request URL>, "value": <payload>, "ts": ...}`. A DOI lookup's key contains `/works/`; a search page's key contains `/works?`; an author profile's (see *Author profiles* below) contains `/authors/`. A cached 404 is `"value": null`. The Crossref value is the full envelope, so the work is `value["message"]`; the OpenAlex value is the work itself.
 - **Bib values are TeX-escaped, API values are Unicode.** `Kimberl{\'e}` in the bib is `Kimberlé` in the record. De-escape the bib side (`pylatexenc`, already installed as a bibtexparser dependency) and normalize both sides to NFC before comparing, or every accented name reads as a difference.
 
-Offline recipe — read the paper's `crossref.jsonl` and `openalex.jsonl`, join to the bib by DOI, and print every author position whose first given-name token differs from either source. It compares the first token only, because middle names and initials differ between sources far too often to be a useful signal:
+Offline recipe — read the Crossref and OpenAlex lookups `verify` cached for the paper, join them to the bib by the DOI each was requested under, and print every author position whose first given-name token differs from either source. It reads the run's own file over the shared one at the cache root, as `verify` does, so a record `verify` answered from the shared cache is found and a later cached 404 replaces the record it superseded. Set `ROOT` to the cache root `verify` ran with. It compares the first token only, because middle names and initials differ between sources far too often to be a useful signal:
 
 ```python
-import json
 import unicodedata
 from pathlib import Path
 
@@ -27,8 +26,15 @@ from bibtexparser.middlewares.names import (
 )
 from pylatexenc.latex2text import LatexNodes2Text
 
-from citefinder import bib_to_table
+from citefinder import bib_to_table, read_records
 from citefinder.bib import normalize_doi
+
+ROOT = Path("data/citefinder")  # the cache root `verify` ran with
+RUN = ROOT / "paper"  # this bib's folder under it
+PREFIX = {
+    "crossref": "https://api.crossref.org/works/",
+    "openalex": "https://api.openalex.org/works/doi:",
+}
 
 decode = LatexNodes2Text().latex_to_text  # Kimberl{\'e} -> Kimberlé
 
@@ -48,37 +54,39 @@ def given(name: str | None) -> str | None:
     return " ".join(parts.first) if parts and parts.first else None
 
 
-def works_by_doi(path: str, unwrap=lambda v: v) -> dict:
-    out = {}
-    for line in Path(path).open(encoding="utf-8"):
-        try:
-            rec = json.loads(line)
-        except ValueError:
-            continue  # a line torn by a crash mid-write; JsonlCache skips it too
-        if "/works/" not in rec["key"] or rec["value"] is None:
-            continue  # a search page, or a cached 404
-        work = unwrap(rec["value"])
-        doi = normalize_doi(work.get("DOI") or work.get("doi") or "")
-        if doi:
-            out[doi.lower()] = work
-    return out
+def lookups(source: str) -> dict:
+    """Each DOI lookup's value by request key; None is a cached 404."""
+    found = {}
+    # The shared file first, so the run's own rows replace it; within a file
+    # the last row for a key wins. `read_records` skips a torn line.
+    for path in (ROOT / f"{source}.jsonl", RUN / source / f"{source}.jsonl"):
+        if not path.exists():
+            continue
+        for row in read_records(path):
+            if row["key"].startswith(PREFIX[source]):  # not a search page
+                found[row["key"].casefold()] = row["value"]
+    return found
 
 
-crossref = works_by_doi(
-    "data/citefinder/paper/crossref/crossref.jsonl", lambda v: v["message"]
-)
-openalex = works_by_doi("data/citefinder/paper/openalex/openalex.jsonl")
+def work(found: dict, source: str, doi: str) -> dict:
+    return found.get((PREFIX[source] + doi).casefold()) or {}
+
+
+crossref = lookups("crossref")
+openalex = lookups("openalex")
 
 df = bib_to_table(open("paper/refs.bib", encoding="utf-8").read())
-checked = 0
+eligible = compared = 0
 print("key\tpos\tbib\tcrossref\topenalex")
 for r in df.iter_rows(named=True):
-    doi = normalize_doi(r.get("doi") or "").lower()
+    doi = normalize_doi(r.get("doi") or "")
     if not doi or not r.get("author"):
         continue
-    checked += 1
-    cr = (crossref.get(doi) or {}).get("author") or []
-    oa = (openalex.get(doi) or {}).get("authorships") or []
+    eligible += 1
+    # The Crossref value is the whole envelope; the OpenAlex value is the work.
+    cr = (work(crossref, "crossref", doi).get("message") or {}).get("author") or []
+    oa = work(openalex, "openalex", doi).get("authorships") or []
+    any_compared = False
     # Split on the raw TeX so `{Corporate, Author and Sons}` stays one person;
     # decode only the given-name portion.
     for i, person in enumerate(split_multiple_persons_names(r["author"])):
@@ -91,16 +99,21 @@ for r in df.iter_rows(named=True):
             if i < len(oa)
             else None
         )
+        any_compared = any_compared or bool(c or o)
         if (c and first_token(c) != first_token(b)) or (
             o and first_token(o) != first_token(b)
         ):
             print(r["key"], i + 1, b, c, o, sep="\t")
-print(f"checked {checked} of {len(df)} entries (those with a DOI and an author field)")
+    compared += any_compared
+print(
+    f"compared {compared} of {eligible} eligible entries (a DOI and an author"
+    f" field), of {len(df)} in the bib"
+)
 ```
 
-A row means the bib and at least one source disagree; an empty `crossref` or `openalex` column means that source has no record for the DOI, fewer authors than the bib, or no given name at that position (a corporate author, say). Positions where the bib itself has no given name are skipped, and the last line says how many entries were actually compared — a bib whose entries mostly lack DOIs produces a clean-looking empty result for the wrong reason. Read the output as a **byline check, never an auto-fix**: a record that lacks a diacritic the author uses today is common for older articles, and the editor decides which form the citation carries. Do not rewrite the bib to match the record, and do not rewrite it to match the profile name either without checking the printed byline.
+A row means the bib and at least one source disagree; an empty `crossref` or `openalex` column means that source has no record for the DOI, fewer authors than the bib, or no given name at that position (a corporate author, say). Positions where the bib itself has no given name are skipped. The last line counts the eligible entries (a DOI and an author field) and, of those, the ones where at least one given name was compared with a source's: a bib whose entries mostly lack DOIs, or a cache that holds none of their records, produces a clean-looking empty result for the wrong reason. Read the output as a **byline check, never an auto-fix**: a record that lacks a diacritic the author uses today is common for older articles, and the editor decides which form the citation carries. Do not rewrite the bib to match the record, and do not rewrite it to match the profile name either without checking the printed byline.
 
-**Validate a zero.** Before trusting an empty result, copy the bib, alter one given name (`Virginia` → `Virgina`), and re-run: the altered entry must appear, and only that entry. A recipe that stays silent on the altered copy is reading the wrong cache path or joining on DOIs that never match (a `https://doi.org/` prefix left on one side, say), not reporting a clean bib.
+**Validate a zero.** Before trusting an empty result, copy the bib, alter one given name (`Virginia` → `Virgina`), and re-run: the altered entry must appear, and only that entry. A recipe that stays silent on the altered copy is reading the wrong cache root or bib folder (its last line then reads `compared 0 of ...`), not reporting a clean bib.
 
 ## Author profiles
 

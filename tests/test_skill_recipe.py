@@ -3,7 +3,8 @@
 The test extracts the python block from `use-citefinder/given-names`, points its
 literal paths at synthetic fixtures, and executes it. The fixtures cover the
 edge shapes the recipe must survive (dropped diacritics, corporate authors, torn
-cache lines, DOI-less entries).
+cache lines, DOI-less entries, a record a later 404 superseded, a record only
+the shared cache holds).
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from citefinder.host import HOST
 
 CR_PATH = "data/citefinder/paper/crossref/crossref.jsonl"
 OA_PATH = "data/citefinder/paper/openalex/openalex.jsonl"
+SHARED_OA_PATH = "data/citefinder/openalex.jsonl"
 BIB_PATH = "paper/refs.bib"
 
 BIB = r"""
@@ -50,6 +52,18 @@ BIB = r"""
   title = {Untitled},
   year = {2023},
   doi = {10.1000/anon}
+}
+@article{superseded,
+  author = {Low, Ann},
+  title = {Withdrawn},
+  year = {2023},
+  doi = {10.1000/Gone}
+}
+@article{shared,
+  author = {Hale, Tomas},
+  title = {From the shared cache},
+  year = {2023},
+  doi = {10.1000/shared}
 }
 @book{nodoi,
   author = {Smith, Ann},
@@ -112,6 +126,15 @@ def test_given_name_recipe_runs_as_printed(tmp_path: Path, monkeypatch) -> None:
                 ),
                 _cr("10.1000/unlinked", [{"given": "Edgar", "family": "Poe"}]),
                 _cr("10.1000/anon", [{"given": "Jane", "family": "Roe"}]),
+                # a record, then the 404 a later refresh cached under its key
+                _cr("10.1000/gone", [{"given": "Anne", "family": "Low"}]),
+                json.dumps(
+                    {
+                        "key": "https://api.crossref.org/works/10.1000/gone",
+                        "value": None,
+                        "ts": 1,
+                    }
+                ),
                 '{"key": "https://api.crossref.org/works/10.1000/torn", "val',
             ]
         ),
@@ -145,6 +168,11 @@ def test_given_name_recipe_runs_as_printed(tmp_path: Path, monkeypatch) -> None:
         + "\n",
         encoding="utf-8",
     )
+    # A record `verify` answered from the shared cache is in no per-run file.
+    (tmp_path / SHARED_OA_PATH).write_text(
+        _oa("10.1000/shared", [{"author": {"display_name": "Tomás Hale"}}]) + "\n",
+        encoding="utf-8",
+    )
 
     out = io.StringIO()
     with redirect_stdout(out):
@@ -152,5 +180,11 @@ def test_given_name_recipe_runs_as_printed(tmp_path: Path, monkeypatch) -> None:
     lines = out.getvalue().splitlines()
 
     assert lines[0] == "key\tpos\tbib\tcrossref\topenalex"
-    assert lines[1:-1] == ["diacritic\t1\tKimberle\tKimberle\tKimberlé W."]
-    assert lines[-1].startswith("checked 5 of 6 entries")
+    assert lines[1:-1] == [
+        "diacritic\t1\tKimberle\tKimberle\tKimberlé W.",
+        "shared\t1\tTomas\tNone\tTomás",
+    ]
+    # `anon` has no given name, `orgsource` is compared at its second author,
+    # and `superseded` has no record left to compare with.
+    assert lines[-1].startswith("compared 5 of 7 eligible entries")
+    assert lines[-1].endswith("of 8 in the bib")
