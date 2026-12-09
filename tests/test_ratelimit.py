@@ -127,6 +127,25 @@ def test_refresh_probes_without_caching_the_body(tmp_path: Path, mock_response) 
     assert client.rate_limit is not None
 
 
+def test_a_refresh_with_no_headers_does_not_restamp_the_old_reading(
+    tmp_path: Path, mock_response
+) -> None:
+    """Yesterday's reading stored again today would win a later merge."""
+    first, session = make_openalex(tmp_path)
+    session.get.return_value = mock_response(200, {"id": "W1"}, headers=OA_HEADERS)
+    first.refresh_rate_limit()
+    rows = snapshot_rows(tmp_path / "openalex.jsonl")
+
+    # A new client seeds its reading from the cache; the probe then fails.
+    client, session = make_openalex(tmp_path, max_retries=0)
+    assert client.rate_limit is not None
+    session.get.return_value = mock_response(503)
+
+    assert client.refresh_rate_limit() is None
+    assert snapshot_rows(tmp_path / "openalex.jsonl") == rows
+    assert client.rate_limit == rows[0]["value"]
+
+
 def test_refresh_writes_exactly_one_row(tmp_path: Path, mock_response) -> None:
     """Capture-then-force must not store the same reading twice."""
     client, session = make_openalex(tmp_path)
