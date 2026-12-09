@@ -148,3 +148,9 @@ Finding numbers below are `pass.finding` (2.1 is pass 2, finding 1).
   - Worktree: `.worktrees/025-package-review-fixes`
   - PR: pending
 - **2026-12-09T12:28:25-08:00** — PR opened: https://github.com/gitronald/citefinder/pull/104
+- **2026-12-09T12:44:15-08:00** — Work finished. Every finding in scope was checked against the code first, and all held, so none was skipped; 1.17 and 2.19 stay as decided. Checks at `32340ae` (the base had not moved, so no merge was needed): 1045 tests pass with 98.74% coverage, ruff check and format clean, pyrefly 0 errors, `citefinder install --check` ok after regenerating the stub for skill 1.6.0.
+    - Not checked against live records: 2.5 (ORCID comparison in fragments), 2.6 (a record that lists both profiles), 2.11 (key year), and 2.15 (person tokenizing) have unit tests only, as decided. No network call was made in this plan.
+    - Beyond the findings: with no cache root, the shared fallback of `verify --out` is the lookup default under the user cache directory; `authors-from-cache` takes author IDs from each key's current value, not from every row; `config` lists sources from `_SOURCES` and prints a `bib files:` line; `verify` labels an entry that made no lookup `n/a`; `AgentContactClient` and `cache_hits` are new on the clients; tests run with `HOME` pointed at a temporary directory.
+    - The owner marker adopts a folder with no marker, or one whose recorded bib no longer exists, and refuses only a different bib that is still there.
+    - 3.3: the recipe reads the shared file under the run's own and keys by the requested DOI; it does not import `build.cached_lookups`, to stay on public names. A DOI holding `%`, `#`, or `?` is not re-encoded there.
+    - 3.18: the four skill-version notes under Unreleased became one (1.6.0); released entries are untouched.
