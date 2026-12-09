@@ -32,7 +32,6 @@ After plan [`025-package-review-fixes`](../025-package-review-fixes/plan.md):
 ├── ror.jsonl
 ├── wikidata.jsonl
 └── <bib-dir>[-<bib-stem>]/     # one folder per bib file
-    ├── .citefinder-bib         # the bib that owns the folder (plan 025)
     ├── dois.txt                # build-bib input, written by hand
     ├── overrides.toml          # build-bib corrections, written by hand
     ├── provenance.jsonl        # build-bib output
@@ -90,10 +89,11 @@ synced drive that several people use.
 
 **A. Two bibs can resolve to one folder.** The folder is named for the bib's
 parent directory alone, so `a/paper/refs.bib` and `b/paper/refs.bib` share
-`<root>/paper/`. Plan 025 added `.citefinder-bib` to refuse the second bib.
-The marker records an absolute path, which is wrong on a shared folder: each
-person's path differs, so the check does nothing for a collaborator, and a
-home-directory path lands on the shared drive.
+`<root>/paper/`, and nothing detects it. Plan 025 tried a file in the folder
+recording the bib that owns it, and removed it before release: it held an
+absolute path, which is wrong on a shared folder. Each person's path
+differs, so the check does nothing for a collaborator, and a home-directory
+path lands on the shared drive.
 
 **B. Two people on one bib write the same files.** The per-bib split makes it
 rare and does not prevent it: both append to `<bib>/<source>/<source>.jsonl`
@@ -142,12 +142,12 @@ Each is an idea to weigh, not a commitment.
    what an existing un-tagged file is treated as.
 
 2. **Name the folder so it cannot collide** (issue A). Options: record the
-   owner as a path relative to the project config that set `cache_dir`, the
+   owner in the folder as a path relative to the project config that set `cache_dir`, the
    same for every collaborator (no marker when the root came from a flag or
    the environment); name the folder by the bib's path relative to that
    project root (`a/paper/` in place of `paper/`), which needs every
    existing folder moved; or let the user name the folder (a flag or a config
-   key). Removing the marker and documenting the limit is the fourth.
+   key). Leaving it a documented limit, as it is now, is the fourth.
 
 3. **Make a report say when it was made** (issue B). `results.json` records
    the bib and the source and no time. A generated time, and perhaps a hash
