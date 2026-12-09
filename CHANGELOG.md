@@ -161,6 +161,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   parse: a URL whose host only contained a known host's name, a Scholar URL
   from another site, and a non-profile page on Bluesky, Threads, or X. Each
   now comes back as typed.
+- `citefinder.identifiers` read any host that starts with `scholar.google.`
+  as Google Scholar, so a look-alike (`scholar.google.com.example.org`) was
+  rewritten to a Scholar profile URL and `misplaced` called it a Scholar
+  link. Only Scholar on one of Google's own domains counts now (`.com`, a
+  country code, `.co.uk`, `.com.au`, `.cat`), and a malformed port is not
+  accepted.
 - `verify --books` suggested a chapter's book title under `title`, not
   `booktitle`, and marked a title built from two sources as confirmed by the
   stronger one. An entry with an `isbn` and an unparseable author is checked

@@ -85,6 +85,9 @@ def _host_re(hosts: str) -> re.Pattern[str]:
     return re.compile(rf"(?i)(?<![a-z0-9-])(?:{hosts})(?![a-z0-9.-])")
 
 
+# Scholar on any of Google's domains: `.com`, a country code (`.de`),
+# `.co.uk`, `.com.au`, and `.cat`, the one three-letter domain Google lists.
+_SCHOLAR_HOST_RE = _host_re(r"scholar\.google\.(?:com?\.[a-z]{2}|com|cat|[a-z]{2})")
 _LINKEDIN_HOST_RE = _host_re(r"linkedin\.com")
 _BLUESKY_HOST_RE = _host_re(r"bsky\.app")
 _THREADS_HOST_RE = _host_re(r"threads\.(?:com|net)")
@@ -317,9 +320,7 @@ def normalize_scholar(value: str | None) -> str | None:
     if text is None:
         return kept
     for word in text.split():
-        authority = _SCHEME_RE.sub("", word).partition("/")[0]
-        host = authority.partition(":")[0].casefold()
-        if _host_kind(host) != "scholar":
+        if _after_host(word, _SCHOLAR_HOST_RE) is None:
             continue
         if match := _SCHOLAR_USER_RE.search(word):
             return f"https://scholar.google.com/citations?user={match.group(1)}"
@@ -504,7 +505,7 @@ def _host_kind(host: str) -> str | None:
     for kind, hosts in KIND_HOSTS.items():
         if any(host == h or host.endswith("." + h) for h in hosts):
             return kind
-    if host.startswith("scholar.google."):
+    if _SCHOLAR_HOST_RE.search(host):
         return "scholar"
     return None
 
