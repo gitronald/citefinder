@@ -8,6 +8,7 @@ import requests
 
 from citefinder.cache import JsonlCache
 from citefinder.client import CrossrefClient
+from citefinder.openalex import OpenAlexClient
 
 
 @pytest.fixture
@@ -77,11 +78,17 @@ def test_network_calls_counts_only_requests_that_miss_the_cache(
     assert session.get.call_count == client.network_calls
 
 
+# The two below run on the base client's path, which every client shares.
+BOTH_CLIENTS = pytest.mark.parametrize("make", [CrossrefClient, OpenAlexClient])
+
+
+@BOTH_CLIENTS
 def test_404_is_cached(
-    setup: tuple[CrossrefClient, MagicMock],
-    mock_response,
+    make: type[CrossrefClient] | type[OpenAlexClient], tmp_path: Path, mock_response
 ) -> None:
-    client, session = setup
+    client = make(cache=JsonlCache(tmp_path / "cache.jsonl"), min_interval=0)
+    session = MagicMock()
+    client.session = session  # type: ignore[assignment]
     session.get.return_value = mock_response(404)
     assert client.lookup_doi("10.1/missing") is None
     assert client.lookup_doi("10.1/missing") is None
@@ -150,18 +157,21 @@ def test_polite_pool_mailto_added_to_url(
     assert search_url.count("?") == 1
 
 
-def test_cache_key_strips_mailto(tmp_path: Path, mock_response) -> None:
+@BOTH_CLIENTS
+def test_cache_key_strips_mailto(
+    make: type[CrossrefClient] | type[OpenAlexClient], tmp_path: Path, mock_response
+) -> None:
     """Cache should be unaffected by the mailto used on the request."""
     cache = JsonlCache(tmp_path / "cache.jsonl")
 
-    client_a = CrossrefClient(cache=cache, mailto="a@example.com")
+    client_a = make(cache=cache, mailto="a@example.com")
     client_a.session = MagicMock()  # type: ignore[assignment]
     client_a.session.get.return_value = mock_response(
         200, {"message": {"title": ["A"]}}
     )
     client_a.lookup_doi("10.1/test")
 
-    client_b = CrossrefClient(cache=cache, mailto="b@example.com")
+    client_b = make(cache=cache, mailto="b@example.com")
     client_b.session = MagicMock()  # type: ignore[assignment]
     client_b.lookup_doi("10.1/test")
     assert client_b.session.get.call_count == 0

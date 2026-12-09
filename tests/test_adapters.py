@@ -87,9 +87,9 @@ def test_crossref_to_work_handles_missing_author() -> None:
 # --- OpenAlex --------------------------------------------------------------
 
 
-def test_openalex_doi_strips_url_prefix() -> None:
+def test_openalex_doi_is_empty_for_a_work_without_one() -> None:
+    # The prefix forms are `normalize_doi`'s, tested with it.
     assert openalex_doi("https://doi.org/10.1234/abc") == "10.1234/abc"
-    assert openalex_doi("https://dx.doi.org/10.1234/abc") == "10.1234/abc"
     assert openalex_doi(None) == ""
 
 

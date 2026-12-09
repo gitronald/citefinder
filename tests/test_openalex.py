@@ -74,17 +74,6 @@ def test_lookup_doi_uses_cache_on_repeat(
     assert session.get.call_count == 1
 
 
-def test_404_is_cached(
-    setup: tuple[OpenAlexClient, MagicMock],
-    mock_response,
-) -> None:
-    client, session = setup
-    session.get.return_value = mock_response(404)
-    assert client.lookup_doi("10.1/missing") is None
-    assert client.lookup_doi("10.1/missing") is None
-    assert session.get.call_count == 1
-
-
 def test_search_returns_results(
     setup: tuple[OpenAlexClient, MagicMock],
     mock_response,
@@ -175,21 +164,6 @@ def test_polite_pool_mailto_added_to_url(
     client.lookup_doi("10.1/test")
     called_url = session.get.call_args[0][0]
     assert "mailto=test%40example.com" in called_url
-
-
-def test_cache_key_strips_mailto(tmp_path: Path, mock_response) -> None:
-    """Cache should be unaffected by the mailto used on the request."""
-    cache = JsonlCache(tmp_path / "cache.jsonl")
-
-    client_a = OpenAlexClient(cache=cache, mailto="a@example.com")
-    client_a.session = MagicMock()  # type: ignore[assignment]
-    client_a.session.get.return_value = mock_response(200, {"display_name": "A Paper"})
-    client_a.lookup_doi("10.1/test")
-
-    client_b = OpenAlexClient(cache=cache, mailto="b@example.com")
-    client_b.session = MagicMock()  # type: ignore[assignment]
-    client_b.lookup_doi("10.1/test")
-    assert client_b.session.get.call_count == 0
 
 
 def test_reconstruct_abstract_orders_by_position() -> None:
