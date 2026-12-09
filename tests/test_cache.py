@@ -225,3 +225,20 @@ def test_layered_rate_limit_snapshot_prefers_the_primary(tmp_path: Path) -> None
     client = OpenAlexClient(cache_path=run, fallback_cache=shared.path)
     assert client.rate_limit is not None
     assert client.rate_limit["headers"]["x-ratelimit-remaining"] == "5"
+
+
+def test_replay_skips_a_key_that_is_not_a_string_and_keeps_the_rest(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "cache.jsonl"
+    path.write_text(
+        '{"key": "a", "value": 1, "ts": 1}\n'
+        '{"key": ["a", "list"], "value": 2, "ts": 2}\n'
+        '{"key": {"an": "object"}, "value": 3, "ts": 3}\n'
+        '{"key": "b", "value": 4, "ts": 4}\n'
+    )
+    with caplog.at_level("WARNING", logger="citefinder"):
+        cache = JsonlCache(path)
+    assert (cache.get("a"), cache.get("b"), len(cache)) == (1, 4, 2)
+    assert "2 row(s) whose key is not a string" in caplog.text
+    assert list(cache.items()) == [("a", 1), ("b", 4)]

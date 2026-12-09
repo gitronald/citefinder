@@ -10,25 +10,25 @@ from __future__ import annotations
 import json
 import logging
 import os
+import tempfile
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from citefinder.models import CacheRow
 
 log = logging.getLogger("citefinder")
 
 
-def read_records(path: Path) -> list[CacheRow]:
-    """Every readable `{key, value, ts}` row of a JSONL cache, in file order.
+def iter_records(path: Path) -> Iterator[CacheRow]:
+    """`read_records`, one row at a time.
 
-    A line that does not decode, parse, or carry `key`/`value` (for example a
-    write torn mid-append) is skipped with a warning. Duplicate keys are kept.
+    For a reader that keeps one row per key: a file's superseded rows are
+    then never all in memory at once.
     """
-    records: list[CacheRow] = []
     with path.open("rb") as f:
         for lineno, raw in enumerate(f, 1):
             try:
@@ -40,8 +40,16 @@ def read_records(path: Path) -> list[CacheRow]:
             except (ValueError, KeyError, TypeError):
                 log.warning("%s:%d: skipping unreadable cache line", path, lineno)
                 continue
-            records.append(entry)
-    return records
+            yield entry
+
+
+def read_records(path: Path) -> list[CacheRow]:
+    """Every readable `{key, value, ts}` row of a JSONL cache, in file order.
+
+    A line that does not decode, parse, or carry `key`/`value` (for example a
+    write torn mid-append) is skipped with a warning. Duplicate keys are kept.
+    """
+    return list(iter_records(path))
 
 
 class JsonlCache:
@@ -58,8 +66,18 @@ class JsonlCache:
             self._replay()
 
     def _replay(self) -> None:
-        for record in read_records(self.path):
-            self._store[record["key"]] = record["value"]
+        skipped = 0
+        for record in iter_records(self.path):
+            key = record["key"]
+            # A list or an object cannot key the dict; the rows after it still can.
+            if not isinstance(key, str):
+                skipped += 1
+                continue
+            self._store[key] = record["value"]
+        if skipped:
+            log.warning(
+                "%s: skipping %d row(s) whose key is not a string", self.path, skipped
+            )
         # A last line with no newline is an interrupted write; the next `put`
         # has to start on a fresh line or both records are lost.
         with self.path.open("rb") as f:
@@ -90,6 +108,10 @@ class JsonlCache:
 
     def keys(self) -> Iterable[str]:
         return self._store.keys()
+
+    def items(self) -> Iterable[tuple[str, Any]]:
+        """Each key with its current value, in the order the keys first appeared."""
+        return self._store.items()
 
     def __len__(self) -> int:
         return len(self._store)
@@ -151,7 +173,11 @@ def source_for_key(key: Any) -> str | None:
     """Which source a cache key was fetched from, by its host, else `None`."""
     if not isinstance(key, str):
         return None
-    return SOURCE_HOSTS.get(urlsplit(key).netloc.lower())
+    try:
+        host = urlsplit(key).netloc.lower()
+    except ValueError:  # a bracketed host that is not an address
+        return None
+    return SOURCE_HOSTS.get(host)
 
 
 def row_ts(row: CacheRow) -> float:
@@ -172,7 +198,7 @@ class MergeStats:
     """Rows kept after routing."""
     keys: int = 0
     replaced: int = 0
-    """Contests where a newer row displaced the one held so far."""
+    """Rows dropped because another row for their key won."""
     nulls_superseded: int = 0
     """Cached 404s replaced by a real record."""
     records_superseded: int = 0
@@ -198,23 +224,41 @@ class SourceStats:
     rows: int = 0
     keys: int = 0
     lookups: int = 0
-    """Distinct keys that are single-record lookups (`/works/...`, `/authors/...`)."""
+    """Distinct keys that name one record (a DOI, an author ID, an ISBN)."""
     searches: int = 0
-    """Distinct keys that are search pages (`/works?...`)."""
+    """Distinct keys that are a search or a list page."""
+    snapshots: int = 0
+    """Distinct keys that hold a quota snapshot, not a response."""
     misses: int = 0
     """Distinct keys whose newest row is a cached 404."""
     missing_ts: int = 0
     newest_ts: float | None = None
 
 
-def _rank(row: CacheRow) -> tuple[float, bool, str]:
-    """Sort key choosing the winning row for a key: newest `ts`.
+def _beats(row: CacheRow, held: CacheRow) -> bool:
+    """Whether `row` wins a key over `held`: the newer `ts` does.
 
     Ties go to a real record over a 404, then to row content, so the result
-    does not depend on file order.
+    does not depend on file order. Content is serialized only for that last
+    tie, which few contests reach.
     """
-    value = row.get("value")
-    return (row_ts(row), value is not None, json.dumps(value, sort_keys=True))
+    a = (row_ts(row), row.get("value") is not None)
+    b = (row_ts(held), held.get("value") is not None)
+    if a != b:
+        return a > b
+    return json.dumps(row.get("value"), sort_keys=True) > json.dumps(
+        held.get("value"), sort_keys=True
+    )
+
+
+def _best(rows: Iterable[CacheRow]) -> CacheRow:
+    """The row of `rows` (at least one) that `_beats` the rest."""
+    winner: CacheRow | None = None
+    for row in rows:
+        if winner is None or _beats(row, winner):
+            winner = row
+    assert winner is not None
+    return winner
 
 
 @dataclass
@@ -243,11 +287,11 @@ class _Contest:
     def resolve(self, keep_records: bool, stats: MergeStats) -> CacheRow:
         """The winning row, folding this key's outcome into `stats`."""
         stats.replaced += self.rows - 1
-        winner = max(self.candidates, key=_rank)
+        winner = _best(self.candidates)
         if keep_records and winner.get("value") is None:
             records = [r for r in self.candidates if r.get("value") is not None]
             if records:
-                winner = max(records, key=_rank)
+                winner = _best(records)
         if winner.get("value") is None:
             if self.newest_record is not None:
                 stats.records_superseded += 1
@@ -281,96 +325,185 @@ def _unique_paths(paths: Iterable[str | Path]) -> list[Path]:
     return unique
 
 
+class _Merge:
+    """One merge under way: the rows kept for it, file by file."""
+
+    def __init__(self, keep_records: bool) -> None:
+        self.keep_records = keep_records
+        self.stats = MergeStats()
+        self._contests: dict[str, _Contest] = {}
+        self._collapsed: dict[str, CacheRow] = {}
+
+    def add(self, key: str, row: CacheRow) -> None:
+        """Take a row of the file being read."""
+        self.stats.rows_read += 1
+        if row_ts(row) == _OLDEST:
+            self.stats.missing_ts += 1
+        self._contests.setdefault(key, _Contest()).saw(row)
+        # A later line wins, except a 404 never displaces a record under
+        # `keep_records`.
+        held = self._collapsed.get(key)
+        if (
+            self.keep_records
+            and row.get("value") is None
+            and held is not None
+            and held.get("value") is not None
+        ):
+            return
+        self._collapsed[key] = row
+
+    def end_file(self) -> None:
+        """Enter the file's row for each key into that key's contest."""
+        self.stats.files += 1
+        for key, row in self._collapsed.items():
+            self._contests[key].candidates.append(row)
+        self._collapsed = {}
+
+    def result(self) -> tuple[list[CacheRow], MergeStats]:
+        rows = sorted(
+            (c.resolve(self.keep_records, self.stats) for c in self._contests.values()),
+            key=row_ts,
+        )
+        self.stats.keys = len(rows)
+        return rows, self.stats
+
+
+def _file_source(path: Path) -> str | None:
+    """The source a file is named for (`crossref.jsonl`), if it is one."""
+    return path.stem if path.stem in SOURCE_HOSTS.values() else None
+
+
 def merge_caches(
     paths: Iterable[str | Path],
     *,
     source: str | None = None,
     keep_records: bool = False,
 ) -> tuple[list[CacheRow], MergeStats]:
-    """Merge JSONL caches into one winning row per key, newest `ts` first.
+    """Merge JSONL caches into one winning row per key.
 
-    Each file is collapsed by line order (latest line wins), then the per-file
-    winners are merged by `ts`. Winners keep their own `ts` and are returned
-    oldest first.
+    Choosing the winner: each file is collapsed by line order (the latest
+    line wins), then the newest `ts` wins among the files, a record over a
+    404 on a tie. Winners keep their own `ts`. The result is ordered oldest
+    first.
 
     Rows are routed by the host in their key (`source_for_key`). `source` keeps
     only that source's rows; `None` keeps every row and only counts the
     unroutable. A newer 404 replaces a record unless `keep_records` is set.
     Missing files are skipped, and a file named twice is read once.
     """
-    stats = MergeStats()
-    contests: dict[str, _Contest] = {}
-    known_sources = set(SOURCE_HOSTS.values())
+    if source is not None:
+        return merge_sources(paths, sources=(source,), keep_records=keep_records)[
+            source
+        ]
+    merge = _Merge(keep_records)
     for path in _unique_paths(paths):
         if not path.is_file():
             continue
-        stats.files += 1
-        file_source = path.stem if path.stem in known_sources else None
-        collapsed: dict[str, CacheRow] = {}
-        for row in read_records(path):
+        for row in iter_records(path):
             key = row.get("key")
             if not isinstance(key, str):
-                stats.unroutable += 1
+                merge.stats.unroutable += 1
                 continue
+            # Compacting in place keeps a readable row from an unknown host.
+            if source_for_key(key) is None:
+                merge.stats.unroutable += 1
+            merge.add(key, row)
+        merge.end_file()
+    return merge.result()
+
+
+def merge_sources(
+    paths: Iterable[str | Path],
+    *,
+    sources: Iterable[str] | None = None,
+    keep_records: bool = False,
+) -> dict[str, tuple[list[CacheRow], MergeStats]]:
+    """`merge_caches` for each of `sources` (every known one by default), with
+    each file read once.
+
+    Every row goes to the merge of the source its host names; a row from no
+    known host is counted as unroutable in every merge and kept in none.
+    """
+    names = tuple(sorted(set(SOURCE_HOSTS.values())) if sources is None else sources)
+    merges = {name: _Merge(keep_records) for name in names}
+    for path in _unique_paths(paths):
+        if not path.is_file():
+            continue
+        file_source = _file_source(path)
+        for row in iter_records(path):
+            key = row.get("key")
             key_source = source_for_key(key)
-            if key_source is None:
-                stats.unroutable += 1
-                # Dropped only when merging into a source's cache; compacting
-                # in place keeps readable foreign rows.
-                if source is not None:
-                    continue
-            elif source is not None and key_source != source:
+            if not isinstance(key, str) or key_source is None:
+                for merge in merges.values():
+                    merge.stats.unroutable += 1
                 continue
-            elif (
-                source is not None
-                and file_source is not None
-                and key_source != file_source
-            ):
-                # Only rows this merge keeps and rehomes.
-                stats.misrouted += 1
-            stats.rows_read += 1
-            if row_ts(row) == _OLDEST:
-                stats.missing_ts += 1
-            contests.setdefault(key, _Contest()).saw(row)
-            # A later line wins, except a 404 never displaces a record under
-            # `keep_records`.
-            held = collapsed.get(key)
-            if (
-                keep_records
-                and row.get("value") is None
-                and held is not None
-                and held.get("value") is not None
-            ):
+            merge = merges.get(key_source)
+            if merge is None:
                 continue
-            collapsed[key] = row
-        for key, row in collapsed.items():
-            contests[key].candidates.append(row)
-    rows = sorted(
-        (c.resolve(keep_records, stats) for c in contests.values()), key=row_ts
+            if file_source is not None and key_source != file_source:
+                merge.stats.misrouted += 1
+            merge.add(key, row)
+        for merge in merges.values():
+            merge.end_file()
+    return {name: merge.result() for name, merge in merges.items()}
+
+
+def strays(path: str | Path) -> int:
+    """Rows in a source's own file (`crossref.jsonl`) that another source answered.
+
+    A merge rehomes them, so the file must be rewritten without them even
+    when it holds no row of its own. Zero for a file not named for a source.
+    """
+    file = Path(path).expanduser()
+    file_source = _file_source(file)
+    if file_source is None or not file.is_file():
+        return 0
+    return sum(
+        1
+        for row in iter_records(file)
+        if (source_for_key(row.get("key")) or file_source) != file_source
     )
-    stats.keys = len(rows)
-    return rows, stats
+
+
+def _key_kind(source: str, key: str) -> str:
+    """What a routed key holds: a `lookup`, a `search`, or a quota `snapshot`."""
+    parts = urlsplit(key)
+    path = parts.path.rstrip("/")
+    if path.endswith("/__ratelimit"):
+        return "snapshot"
+    if source in ("openalex", "crossref"):
+        # `/works?...` and `/authors?...` are pages; `/works/<id>` is one record.
+        return "search" if path in ("/works", "/authors") else "lookup"
+    if source == "openlibrary":
+        return "search" if path == "/search.json" else "lookup"
+    query = parse_qs(parts.query)
+    if source == "ror":
+        return "search" if "affiliation" in query else "lookup"
+    if source == "wikidata":
+        return "search" if query.get("action") == ["wbsearchentities"] else "lookup"
+    return "lookup"
 
 
 def summarize_caches(paths: Iterable[str | Path]) -> dict[str, SourceStats]:
     """Inventory the rows in `paths`, grouped by the source that answered them.
 
-    Read-only counterpart to `merge_caches`, with the same routing; unroutable
-    rows land under `"unroutable"`. Distinct-key counts use the newest-`ts`
-    row, so `misses` counts keys whose current row is a cached 404. Missing
-    files are skipped and a file named twice is read once.
+    Read-only counterpart to `merge_caches`, with the same routing and the
+    same winner for each key (the latest line of a file, then the newest `ts`
+    among files); unroutable rows land under `"unroutable"`. `misses` counts
+    keys whose winning row is a cached 404. Missing files are skipped and a
+    file named twice is read once.
     """
     summary: dict[str, SourceStats] = {}
     latest: dict[str, dict[str, CacheRow]] = {}
     for path in _unique_paths(paths):
         if not path.is_file():
             continue
-        seen_here: set[str] = set()
-        for row in read_records(path):
+        collapsed: dict[str, dict[str, CacheRow]] = {}
+        for row in iter_records(path):
             name = source_for_key(row.get("key")) or "unroutable"
             stats = summary.setdefault(name, SourceStats())
-            if name not in seen_here:
-                seen_here.add(name)
+            if name not in collapsed:
+                collapsed[name] = {}
                 stats.files += 1
             stats.rows += 1
             ts = row_ts(row)
@@ -379,16 +512,21 @@ def summarize_caches(paths: Iterable[str | Path]) -> dict[str, SourceStats]:
             elif stats.newest_ts is None or ts > stats.newest_ts:
                 stats.newest_ts = ts
             key = row["key"]
-            if not isinstance(key, str):
-                continue
-            current = latest.setdefault(name, {}).get(key)
-            if current is None or ts >= row_ts(current):
-                latest[name][key] = row
+            if isinstance(key, str):
+                collapsed[name][key] = row
+        for name, rows in collapsed.items():
+            held = latest.setdefault(name, {})
+            for key, row in rows.items():
+                if key not in held or _beats(row, held[key]):
+                    held[key] = row
     for name, rows in latest.items():
         stats = summary[name]
         stats.keys = len(rows)
         for key, row in rows.items():
-            if "/works?" in key:
+            kind = _key_kind(name, key)
+            if kind == "snapshot":
+                stats.snapshots += 1
+            elif kind == "search":
                 stats.searches += 1
             else:
                 stats.lookups += 1
@@ -400,14 +538,29 @@ def summarize_caches(paths: Iterable[str | Path]) -> dict[str, SourceStats]:
 def write_records(path: str | Path, rows: Iterable[CacheRow]) -> None:
     """Write `rows` as a JSONL cache at `path`, never in place.
 
-    Lines go to `<path>.tmp` and are moved over `path` with `os.replace`, so a
-    crash leaves the original intact. The replace fails outright if a synced or
-    network filesystem holds the target open.
+    Lines go to a temporary file of this call's own beside `path`, which is
+    moved over it with `os.replace`: a crash leaves the original intact, and
+    two writers cannot share a temporary file. The replace fails outright if
+    a synced or network filesystem holds the target open.
     """
     target = Path(path).expanduser()
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(target.name + ".tmp")
-    with tmp.open("w", encoding="utf-8") as f:
-        for row in rows:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
-    os.replace(tmp, target)
+    fd, name = tempfile.mkstemp(
+        dir=target.parent, prefix=f"{target.name}.", suffix=".tmp"
+    )
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            for row in rows:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        # `mkstemp` makes the file private; a cache is an ordinary file.
+        if target.exists():
+            os.chmod(tmp, target.stat().st_mode & 0o777)
+        else:
+            umask = os.umask(0)
+            os.umask(umask)
+            os.chmod(tmp, 0o666 & ~umask)
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise

@@ -4,10 +4,14 @@ import json
 from pathlib import Path
 from typing import Any, cast
 
+import pytest
+
 from citefinder.cache import (
     merge_caches,
+    merge_sources,
     read_records,
     source_for_key,
+    strays,
     summarize_caches,
     write_records,
 )
@@ -387,3 +391,136 @@ def test_summarize_counts_a_row_with_a_non_string_key_but_keys_nothing(
     summary = summarize_caches([path])
     assert (summary["unroutable"].rows, summary["unroutable"].keys) == (1, 0)
     assert summary["openalex"].keys == 1
+
+
+# --- one pass, one winner rule --------------------------------------------------
+
+
+def test_merge_sources_gives_what_a_merge_per_source_gives(tmp_path: Path) -> None:
+    paths = [
+        write(
+            tmp_path / "crossref.jsonl",
+            row(CROSSREF, {"v": 1}, 100.0),
+            row(OPENALEX, {"v": 2}, 300.0),  # misfiled
+            row("https://example.org/x", {"v": 3}, 100.0),
+        ),
+        write(
+            tmp_path / "run" / "openalex.jsonl",
+            row(OPENALEX, None, 200.0),
+            row(OPENALEX_SEARCH, {"results": []}, 50.0),
+        ),
+    ]
+    merged = merge_sources(paths)
+    assert {"crossref", "openalex", "loc", "wikidata"} <= set(merged)
+    for source in ("crossref", "openalex", "loc"):
+        assert merged[source] == merge_caches(paths, source=source)
+    assert merged["openalex"][1].misrouted == 1
+    assert merged["loc"][1].unroutable == 1
+
+
+def test_strays_counts_rows_a_source_file_holds_for_another_source(
+    tmp_path: Path,
+) -> None:
+    path = write(
+        tmp_path / "crossref.jsonl",
+        row(OPENALEX, {"v": 1}, 100.0),
+        row("https://example.org/x", {"v": 2}, 100.0),  # no source's: not a stray
+    )
+    assert strays(path) == 1
+    assert strays(write(tmp_path / "run.jsonl", row(OPENALEX, {"v": 1}, 1.0))) == 0
+    assert strays(tmp_path / "openalex.jsonl") == 0  # no such file
+
+
+def test_summarize_picks_the_winner_a_merge_would(tmp_path: Path) -> None:
+    # Within a file the later line wins, even with an older `ts`.
+    one = write(
+        tmp_path / "a" / "openalex.jsonl",
+        row(OPENALEX, {"v": 1}, 20.0),
+        row(OPENALEX, None, 10.0),
+    )
+    (winner,), _ = merge_caches([one], source="openalex")
+    assert winner["value"] is None
+    assert summarize_caches([one])["openalex"].misses == 1
+
+    # Across files a record beats a 404 of the same instant, in either order.
+    record = write(tmp_path / "b" / "openalex.jsonl", row(OPENALEX, {"v": 1}, 5.0))
+    miss = write(tmp_path / "c" / "openalex.jsonl", row(OPENALEX, None, 5.0))
+    for paths in ([record, miss], [miss, record]):
+        assert summarize_caches(paths)["openalex"].misses == 0
+
+
+def test_summarize_tells_searches_lookups_and_snapshots_apart(tmp_path: Path) -> None:
+    keys = {
+        "openalex": [
+            ("https://api.openalex.org/authors?search=jane+doe", "search"),
+            ("https://api.openalex.org/works?filter=author.id:A1", "search"),
+            ("https://api.openalex.org/authors/A1", "lookup"),
+            # A searched-for title inside a DOI's path is still one record.
+            ("https://api.openalex.org/works/doi:10.1/works?x", "lookup"),
+            ("https://api.openalex.org/__ratelimit", "snapshot"),
+        ],
+        "crossref": [("https://api.crossref.org/__ratelimit", "snapshot")],
+        "openlibrary": [
+            ("https://openlibrary.org/search.json?title=x", "search"),
+            ("https://openlibrary.org/isbn/9780000000000.json", "lookup"),
+        ],
+        "ror": [("https://api.ror.org/v2/organizations?affiliation=x", "search")],
+        "wikidata": [
+            (
+                "https://www.wikidata.org/w/api.php?action=wbsearchentities&search=x",
+                "search",
+            ),
+            (
+                "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q1",
+                "lookup",
+            ),
+        ],
+    }
+    rows = [row(key, {"v": 1}, 1.0) for pairs in keys.values() for key, _ in pairs]
+    summary = summarize_caches([write(tmp_path / "all.jsonl", *rows)])
+    for source, pairs in keys.items():
+        kinds = [kind for _, kind in pairs]
+        stats = summary[source]
+        counted = (stats.lookups, stats.searches, stats.snapshots)
+        wanted = tuple(kinds.count(k) for k in ("lookup", "search", "snapshot"))
+        assert counted == wanted, source
+
+
+def test_source_for_key_survives_a_host_that_is_not_one() -> None:
+    assert source_for_key("https://[not-an-address/works/1") is None
+
+
+def test_write_records_uses_a_temporary_file_of_its_own(tmp_path: Path) -> None:
+    target = tmp_path / "openalex.jsonl"
+    # Another writer's half-written file under the old fixed name.
+    other = tmp_path / "openalex.jsonl.tmp"
+    other.write_text("half a line")
+    write_records(target, [row(OPENALEX, {"v": 1}, 1.0)])
+    assert other.read_text() == "half a line"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "openalex.jsonl",
+        "openalex.jsonl.tmp",
+    ]
+
+
+def test_write_records_cleans_up_and_keeps_the_target_on_failure(
+    tmp_path: Path,
+) -> None:
+    target = write(tmp_path / "openalex.jsonl", row(OPENALEX, {"v": 1}, 1.0))
+    before = target.read_text()
+    bad = cast(CacheRow, {"key": OPENALEX, "value": object(), "ts": 2.0})
+    with pytest.raises(TypeError):
+        write_records(target, [bad])
+    assert target.read_text() == before
+    assert [p.name for p in tmp_path.iterdir()] == ["openalex.jsonl"]
+
+
+def test_write_records_leaves_an_ordinary_files_permissions(tmp_path: Path) -> None:
+    target = tmp_path / "openalex.jsonl"
+    write_records(target, [row(OPENALEX, {"v": 1}, 1.0)])
+    plain = tmp_path / "plain"
+    plain.write_text("")
+    assert target.stat().st_mode == plain.stat().st_mode
+    target.chmod(0o640)
+    write_records(target, [row(OPENALEX, {"v": 2}, 2.0)])
+    assert target.stat().st_mode & 0o777 == 0o640
