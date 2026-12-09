@@ -1,0 +1,141 @@
+---
+id: 25
+slug: package-review-fixes
+status: draft
+branch:
+created: 2026-12-09T12:21:35-08:00
+concluded:
+pr:
+---
+
+# Fix the findings from the package review
+
+## Plan
+
+### Problem
+
+A static review of `dev` at `6eca937` read the whole package in three passes
+(clients and infrastructure, domain logic, and the CLI with docs and repo
+hygiene) and returned 62 findings: 27 bugs, a handful of optimizations, a
+little dead code, and doc drift. The review ran no tests, so each finding is a
+claim to check, not a fact. This plan fixes the ones that hold.
+
+Finding numbers below are `pass.finding` (2.1 is pass 2, finding 1).
+
+### Decisions
+
+1. **Everything goes in one branch and one PR**, in atomic commits, one
+   finding or one tight group per commit.
+2. **Each finding is checked against the code before it is fixed.** A bug gets
+   a failing test first. A finding that does not hold is skipped and listed in
+   the Log and the PR body with the reason.
+3. **No default cache root under the working directory.** `verify` and
+   `build-bib` used `data/citefinder/` under the working directory when no
+   root was set. A tool cannot know that a `data/` folder there is wanted, and
+   the default made a bib's files depend on where the command was run. With no
+   root set (`--cache-dir`, `CITEFINDER_CACHE_DIR`, `cache_dir` in the project
+   or user config) these commands stop with an error that names the ways to
+   set one and the line that keeps an existing `data/citefinder/` working
+   (`cache_dir = "data/citefinder"`). `verify --out` alone still serves a
+   verify run. Single lookups keep `~/.cache/citefinder/`. This is a breaking
+   change and is recorded as one in the changelog.
+4. **A bib's folder has one owner (3.2).** The folder name stays
+   `<bib-dir>[-<bib-stem>]`. On first use the folder records the bib's
+   absolute path in a marker file; a different bib that resolves to the same
+   folder stops with an error naming both bibs and the `--cache-dir` and
+   `--out` ways out. A folder with no marker is adopted by the first bib that
+   uses it, so existing folders keep resolving.
+5. **Measured rules are fixed as bugs, with unit tests only.** 2.5 and 2.6
+   (fragment checks), 2.11 (`_strip_markup`), and 2.15 (name tokenizing in the
+   person lookup) touch code whose thresholds were set by measurement. None of
+   the fixes changes a threshold or a matching rule, and none is checked
+   against live records here. 2.11 also updates `docs/build-bib.md`.
+6. **Public names with no internal consumer stay** (1.17, 2.19). Removing one
+   is an API change and is out of scope.
+
+### Scope, in implementation order
+
+**A. Bugs that can write wrong data back**
+
+- 2.1, 2.8 `identifiers.py`: an unrecognized value is returned changed
+  (query, fragment, or trailing slash stripped) or as `None`; service text in
+  a URL's path is taken for its host; an overlong Scholar `user` is truncated
+  and accepted.
+- 2.2 `verify.py`: a chapter's ISBN suggestion names `title` for the
+  `booktitle` value.
+- 2.3 `books.py`: a full title built from a catalog title and a retailer-only
+  subtitle is offered with the title's source and confidence.
+- 2.6 `fragments.py`: two different ORCID URLs ending in `/` compare equal.
+- 2.5 `fragments.py`: a work listing both profiles counts as identity
+  evidence when it lies past the anchor's fetched pages.
+- 3.2 and decision 3 `cli.py`: the cache root and the bib folder.
+- 3.8 `cli.py`: cache discovery reads `provenance.jsonl` as a cache;
+  `cache compact --write` on a file with no readable cache rows empties it.
+
+**B. Cache integrity**
+
+- 1.1 a unique temporary file per `write_records` call.
+- 1.2 inventory and merge choose the same winner for a key.
+- 1.3 a failed or headerless quota refresh must not persist an old snapshot.
+- 1.5 a non-string key is skipped in replay; `source_for_key` survives an
+  invalid host.
+- 1.9 an SRU diagnostic from the LoC gateway is an error, not a cached miss.
+- 3.4 a merge rewrites an existing shared file whose rows all route elsewhere.
+
+**C. Robustness and reporting**
+
+- 2.4 a malformed source author name leaves the surname unknown.
+- 2.10 the ISBN path is chosen before the chapter's author is parsed.
+- 1.4 a non-dict ORCID payload is not cached, and a cached one is `error`.
+- 2.7 one OpenAlex title accessor for search and adapter.
+- 2.9 a generated key takes only key-safe characters from the year.
+- 2.11 one closing tag accounts for one opening tag.
+- 3.5 `ratelimit` resolves contact, retries, and pacing like other commands.
+- 3.6 `isbn` resolves unset pacing per source.
+- 3.7, 3.10 `verify` counts and reports what it actually did.
+- 3.3 the packaged given-names recipe honors a superseding miss and the
+  shared fallback, and counts compared entries separately.
+- 1.6, 1.7, 1.8 inventory and drift route by parsed host and path; drift
+  picks the envelope arm by `message-type`.
+
+**D. Optimization**
+
+- 1.10 / 3.1 one pass over the inputs for `cache merge`.
+- 1.11 replay streams records; 1.12 `_rank` serializes only on a tie.
+- 2.12 OpenAlex authors are parsed only when they are needed.
+- 2.13 the package version is resolved once per build.
+- 3.14 `authors-from-cache` decodes the primary cache once.
+- 2.15 names are tokenized once per query in the person lookup.
+
+**E. Simplification and dead code**
+
+- 1.14 `loc._subs`; 1.15 `_cache_key`; 3.19 `_verify_out_dir` and two
+  coverage exclusions nothing matches; 2.17 an unused tuple member and an
+  unreachable branch; 1.13 a shared constructor for the two book clients;
+  2.14 one Crossref date reader; 2.16 title-query normalizing done once;
+  3.15 three small CLI duplications; 2.18 `bib_table` passing its schema;
+  1.16, 2.21 duplicated tests.
+
+**F. Docs**
+
+- 3.17 the contributor guide points at the README's configuration reference
+  instead of repeating it, and its relative links resolve.
+- 3.11 OpenAlex contact and pacing text agrees with `docs/openalex.md`.
+- 3.12, 3.13, 3.16 skill, help, and README text match what `build-bib`,
+  `verify`, `orcid`, `person`, and the flags do.
+- 3.9 the merge text says which inputs are replaced.
+- 3.18 history narration is trimmed from current instructions.
+- 1.18 to 1.22, 2.20 docstrings that disagree with the code.
+- The README, skill, and changelog for decisions 3 and 4. The skill body's
+  `metadata.version` is bumped.
+
+### Checks
+
+`uv run pytest`, `uv run ruff check`, `uv run ruff format --check`, and
+`uv run pyrefly check` pass on the branch after the base is merged in.
+`citefinder install --check` reports no stub drift.
+
+### Out of scope
+
+- Removing or renaming public names (decision 6).
+- Re-measuring any threshold or source behavior against live APIs.
