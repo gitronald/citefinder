@@ -29,6 +29,7 @@ from citefinder.adapters import (
     openalex_to_author,
     openalex_to_author_work,
 )
+from citefinder.identifiers import orcid_id
 from citefinder.models import OpenAlexSearchPage
 from citefinder.openalex import MAX_PER_PAGE, OpenAlexClient
 from citefinder.signals import MIN_TITLE_TOKENS, same_title, title_tokens
@@ -269,10 +270,12 @@ def _fold(text: str) -> str:
 
 
 def _same_orcid(a: str | None, b: str | None) -> bool | None:
-    """Whether two ORCIDs are the same, or None when either is missing."""
-    if not a or not b:
+    """Whether two ORCIDs are the same, or None when either is missing or is
+    not one well-formed iD (an unreadable value settles nothing)."""
+    left, right = orcid_id(a or ""), orcid_id(b or "")
+    if left is None or right is None:
         return None
-    return a.strip().lower().rsplit("/", 1)[-1] == b.strip().lower().rsplit("/", 1)[-1]
+    return left == right
 
 
 @dataclass
@@ -385,7 +388,7 @@ class Anchor:
         self._coauthors: list[tuple[str, ...]] = []
         self._coauthor_index: dict[str, list[int]] = {}
         seen: set[tuple[str, ...]] = set()
-        for tokens, _ in _coauthor_names(self.works, profile.id):
+        for tokens in _coauthor_names(self.works, profile.id):
             if tokens in seen or self.is_own_name(tokens):
                 continue
             seen.add(tokens)
@@ -432,19 +435,27 @@ class Anchor:
         )
 
     def has_work(self, work: AuthorWork) -> bool:
-        return work.id is not None and work.id in self._ids
+        """Whether `work` is one of the anchor's own records.
+
+        By its ID among the works read, or by the anchor's profile among its
+        authors: a record past the pages read still names the anchor.
+        """
+        if work.id is not None and work.id in self._ids:
+            return True
+        own = self.profile.id
+        return own is not None and any(author.id == own for author in work.authors)
 
 
 def _coauthor_names(
     works: Iterable[AuthorWork], own_id: str | None
-) -> Iterable[tuple[tuple[str, ...], str]]:
-    """`(tokens, name as printed)` for every author but the profile's own."""
+) -> Iterable[tuple[str, ...]]:
+    """The name tokens of every author but the profile's own."""
     for work in works:
         for author in work.authors:
             if own_id is not None and author.id == own_id:
                 continue
             for name in author.names:
-                yield name_tokens(name), name
+                yield name_tokens(name)
 
 
 def _own_fields(works: Iterable[AuthorWork], share: float = 0.0) -> dict[str, str]:
