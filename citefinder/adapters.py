@@ -1,8 +1,10 @@
 """Adapters from source-specific JSON to the canonical `Work` shape.
 
-Everything that knows the Crossref or OpenAlex JSON shape lives here,
-including the `AuthorProfile` projection of an OpenAlex author record and the
-`AuthorWork` projection of a work in an author's works list.
+The projections a check reads live here: a Crossref or OpenAlex work as a
+`Work`, an OpenAlex author record as an `AuthorProfile`, and a work in an
+author's works list as an `AuthorWork`. The bib builder (`build.py`) reads
+the same records field by field, since it has to say where each value came
+from.
 """
 
 from __future__ import annotations

@@ -79,8 +79,9 @@ class Work:
 
 # --- pure helpers -----------------------------------------------------------
 
-# Fewer title tokens than this cannot confirm a match ("Influence" scores a
-# perfect Jaccard against any record containing it): `check_title` tops out at
+# Fewer title tokens than this cannot confirm a match (many records are
+# titled "Influence" and nothing else, and each scores a perfect Jaccard
+# against a bib title of that one word): `check_title` tops out at
 # `unknown` and search-path selection refuses to match on title alone.
 MIN_TITLE_TOKENS = 3
 
