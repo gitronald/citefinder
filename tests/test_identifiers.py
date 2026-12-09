@@ -525,6 +525,14 @@ def test_misplaced_judges_only_urls_of_known_kinds(
         # Scholar: a `user` on another host, and one that is too long.
         ("scholar", "https://example.org/citations?user=AbCdEfGhIjK_"),
         ("scholar", "https://scholar.google.com/citations?user=AbCdEfGhIjK_XY"),
+        # A host that only starts like Scholar's, and a port that is not one.
+        (
+            "scholar",
+            "https://scholar.google.com.example.org/citations?user=AbCdEfGhIjK_",
+        ),
+        ("scholar", "https://scholar.google.example/citations?user=AbCdEfGhIjK_"),
+        ("scholar", "https://scholar.google.net/citations?user=AbCdEfGhIjK_"),
+        ("scholar", "scholar.google.com:abc/citations?user=AbCdEfGhIjK_"),
     ],
 )
 def test_an_unparsed_value_is_returned_as_typed(kind: str, value: str) -> None:
@@ -533,6 +541,41 @@ def test_an_unparsed_value_is_returned_as_typed(kind: str, value: str) -> None:
 
 def test_a_host_with_a_port_is_still_the_service() -> None:
     assert normalize_twitter("https://x.com:443/jane") == "https://x.com/jane"
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "scholar.google.com",
+        "scholar.google.de",
+        "scholar.google.co.uk",
+        "scholar.google.com.au",
+        "scholar.google.cat",
+        "www.scholar.google.com",
+        "scholar.google.com:443",
+        "SCHOLAR.GOOGLE.CO.UK",
+    ],
+)
+def test_scholar_regional_hosts_are_read(host: str) -> None:
+    url = f"https://{host}/citations?user=AbCdEfGhIjK_"
+    canonical = "https://scholar.google.com/citations?user=AbCdEfGhIjK_"
+    assert normalize_scholar(url) == canonical
+    assert misplaced("website", url) == "scholar"
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "scholar.google.com.example.org",
+        "scholar.google.example",
+        "scholar.google.net",
+        "notscholar.google.com",
+    ],
+)
+def test_a_scholar_lookalike_host_is_a_website(host: str) -> None:
+    url = f"https://{host}/citations?user=AbCdEfGhIjK_"
+    assert misplaced("scholar", url) == "website"
+    assert misplaced("website", url) is None
 
 
 def test_scholar_is_read_from_inside_a_sentence() -> None:
