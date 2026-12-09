@@ -60,6 +60,7 @@ from citefinder.client import (
     is_polite,
 )
 from citefinder.config import (
+    CREDENTIAL_KEYS,
     ENV_KEYS,
     default_cache_dir,
     find_project_config,
@@ -85,7 +86,23 @@ from citefinder.openalex import (
     datacite_registrar,
 )
 from citefinder.openlibrary import OPENLIBRARY_MIN_INTERVAL, OpenLibraryClient
+from citefinder.orcid import (
+    FINDINGS,
+    ORCID_MIN_INTERVAL,
+    OrcidClient,
+    OrcidVerdict,
+    verify_orcid,
+)
+from citefinder.person import (
+    DEFAULT_PERSON_CANDIDATES,
+    DEFAULT_RECENT,
+    DEFAULT_ROWS,
+    PersonReport,
+    find_person,
+)
+from citefinder.ror import ROR_CLIENT_MIN_INTERVAL, ROR_MIN_INTERVAL, RorClient
 from citefinder.verify import Result, Source, verify_entry
+from citefinder.wikidata import WIKIDATA_MIN_INTERVAL, WikidataClient
 
 # Load `.env` from the working directory or a parent; CLI only, never the library.
 load_dotenv(find_dotenv(usecwd=True))
@@ -156,7 +173,7 @@ def _apply_config(path: Path, kind: Literal["project", "user"]) -> None:
         # `max_retries = 0` is a real setting, so don't test truthiness.
         if value is None or value == "":
             continue
-        if kind == "project" and key == "api_key":
+        if kind == "project" and key in CREDENTIAL_KEYS:
             # A project config is committed, so a key in it would leak.
             typer.echo(
                 f"warning: ignoring {section}.{key} in {path}: keep API keys "
@@ -329,6 +346,18 @@ OpenLibraryMailtoOption = typer.Option(
     envvar="OPENLIBRARY_MAILTO",
     help="Contact email Open Library asks for, sent in the User-Agent "
     "(also OPENLIBRARY_MAILTO env or config.toml).",
+)
+OrcidMaxRetriesOption, OrcidMinIntervalOption = _pacing_options(
+    "orcid", str(ORCID_MIN_INTERVAL)
+)
+_ROR_MIN_INTERVAL_DEFAULT = (
+    f"{ROR_MIN_INTERVAL} anonymous, {ROR_CLIENT_MIN_INTERVAL} with a client id"
+)
+RorMaxRetriesOption, RorMinIntervalOption = _pacing_options(
+    "ror", _ROR_MIN_INTERVAL_DEFAULT
+)
+WikidataMaxRetriesOption, WikidataMinIntervalOption = _pacing_options(
+    "wikidata", str(WIKIDATA_MIN_INTERVAL)
 )
 NoLocOption = typer.Option(
     False,
@@ -902,6 +931,288 @@ def author_fragments(
         typer.echo(line, err=True)
 
 
+# --- people and organizations ------------------------------------------------
+
+
+@app.command("orcid")
+def orcid_cmd(
+    orcid_id: str = typer.Argument(
+        ..., metavar="ID", help="ORCID iD, bare or as an orcid.org URL."
+    ),
+    name: str | None = typer.Option(
+        None,
+        "--name",
+        help="The person the iD is given for; the record's names are compared with it.",
+    ),
+    offline: bool = typer.Option(
+        False, "--offline", help="Check the check digit only; make no request."
+    ),
+    refresh: bool = typer.Option(
+        False, "--refresh", help="Fetch the record again in place of the cached one."
+    ),
+    cache: Path | None = typer.Option(
+        None, "--cache", help=_CACHE_HELP.format(source="orcid")
+    ),
+    cache_dir: Path | None = CacheDirOption,
+    max_retries: int | None = OrcidMaxRetriesOption,
+    min_interval: float | None = OrcidMinIntervalOption,
+) -> None:
+    """Check an ORCID iD: its check digit, its record, and the record's names.
+
+    Prints JSON: the iD as given, its `url`, a `verdict`, a `detail`, and the
+    record's public `names` (given, family, credit, and other names). The
+    verdicts:
+
+    - `bad-checksum`: not a well-formed iD, or its check digit disagrees.
+    - `not-found`: ORCID has no record for it.
+    - `name-mismatch`: the record's family name is not the name's.
+    - `name-partial`: the family name matches and the rest differs, or the
+      names only share a word, or an other name on the record matches.
+    - `name-absent`: the record hides its names or shows no family name.
+    - `error`: the request failed; re-run it.
+    - `ok`: the names match (offline: the check digit passes; with no
+      --name: the record exists).
+
+    Exits 1 on `bad-checksum`, `not-found`, `name-mismatch`, and `error`.
+    The request is anonymous and the record is cached; `--offline` makes no
+    request and writes nothing.
+    """
+    client = None
+    if not offline:
+        client = OrcidClient(
+            cache_path=_cache_path("orcid", cache, cache_dir),
+            **_client_kwargs(max_retries, min_interval),
+        )
+    check = verify_orcid(orcid_id, name, client, offline=offline, refresh=refresh)
+    _emit(check.as_dict())
+    if check.verdict in FINDINGS or check.verdict is OrcidVerdict.ERROR:
+        raise typer.Exit(code=1)
+
+
+def _person_summary(report: PersonReport) -> list[str]:
+    """The stderr lines that sum up a `person` run."""
+    returned = len(report.candidates)
+    read = [c for c in report.candidates if c.works_read is not None]
+    lines = []
+    if report.count is not None and report.count > returned:
+        lines.append(
+            f"OpenAlex matched {report.count} profiles; {returned} returned "
+            "(raise --rows for more)."
+        )
+    skipped = sum(c.institution_match is False for c in report.candidates)
+    if skipped:
+        lines.append(
+            f"{skipped} profile(s) outside {report.institution!r} listed "
+            "without their works."
+        )
+    unread = returned - len(read) - skipped
+    if unread > 0:
+        lines.append(
+            f"{unread} profile(s) past --max-candidates listed without their works."
+        )
+    cut = sum(c.works_cut_short for c in read)
+    if cut:
+        lines.append(
+            f"{cut} candidate(s) have more works than the first page read; "
+            "`works_total` gives the count, and a recent or shared work past "
+            "the page is not found."
+        )
+    lines.append(
+        f"Done: {returned} profile(s), {len(read)} read in full, "
+        f"{report.network_calls} network call(s)."
+    )
+    return lines
+
+
+@app.command("person")
+def person_cmd(
+    name: str = typer.Argument(..., metavar="NAME", help="The person's name."),
+    institution: str | None = typer.Option(
+        None,
+        "--institution",
+        help="One or more whole words of an institution name. Profiles whose "
+        "last known institutions contain them, in order, are read first; the "
+        "rest are listed without their works.",
+    ),
+    since: int | None = typer.Option(
+        None, "--since", help="List recent works from this year on."
+    ),
+    coauthor_of: list[str] | None = typer.Option(
+        None,
+        "--coauthor-of",
+        help="A person whose works shared with each candidate are listed (repeatable).",
+    ),
+    rows: int = typer.Option(
+        DEFAULT_ROWS,
+        "--rows",
+        min=1,
+        max=200,
+        help="Profiles to ask the name search for. A search costs ten times a "
+        "works list.",
+    ),
+    max_candidates: int = typer.Option(
+        DEFAULT_PERSON_CANDIDATES,
+        "--max-candidates",
+        min=0,
+        help="Most candidates whose profile and works are read, one works list each.",
+    ),
+    recent: int = typer.Option(
+        DEFAULT_RECENT, "--recent", min=0, help="Recent works to list per candidate."
+    ),
+    cache: Path | None = OpenAlexCacheOption,
+    cache_dir: Path | None = CacheDirOption,
+    mailto: str | None = OpenAlexMailtoOption,
+    api_key: str | None = ApiKeyOption,
+    max_retries: int | None = OpenAlexMaxRetriesOption,
+    min_interval: float | None = OpenAlexMinIntervalOption,
+) -> None:
+    """List the OpenAlex author profiles under a name, with what tells them apart.
+
+    Prints JSON: the query, the number of profiles OpenAlex matched, and each
+    candidate with its ORCID, last known institutions, works count, how well
+    its names match NAME (`name_match` over every spelling,
+    `display_name_match` for the preferred one), and whether it matches
+    --institution. For the leading candidates it also gives the profile's
+    topics, the most recent works read (from --since on), and, per
+    --coauthor-of name, the works the two share.
+
+    Works come from the first page of a candidate's works list (200 works);
+    `works_cut_short` marks a profile with more. A summary goes to stderr.
+
+    A report, never an answer: a name search returns namesakes, and choosing
+    one is the reader's call. Everything is cached, so a re-run is free.
+    """
+    client = _openalex_client(
+        cache, cache_dir, mailto, api_key, max_retries, min_interval
+    )
+    try:
+        report = find_person(
+            client,
+            name,
+            institution=institution,
+            since=since,
+            coauthors=coauthor_of or [],
+            rows=rows,
+            max_candidates=max_candidates,
+            recent=recent,
+        )
+    except requests.RequestException as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        typer.echo("Stopped; re-run to resume from the cache.", err=True)
+        raise typer.Exit(code=1) from exc
+    if not report.candidates:
+        typer.echo(f"no OpenAlex profile: {name}", err=True)
+        raise typer.Exit(code=1)
+    _emit(report.as_dict())
+    for line in _person_summary(report):
+        typer.echo(line, err=True)
+
+
+@app.command("ror")
+def ror_cmd(
+    name: str = typer.Argument(
+        ...,
+        metavar="ORGANIZATION",
+        help="An organization name, or a whole affiliation string.",
+    ),
+    rows: int = typer.Option(
+        5, "--rows", min=1, help="Candidates to print (ROR returns up to 10)."
+    ),
+    refresh: bool = typer.Option(
+        False, "--refresh", help="Ask ROR again in place of the cached answer."
+    ),
+    cache: Path | None = typer.Option(
+        None, "--cache", help=_CACHE_HELP.format(source="ror")
+    ),
+    cache_dir: Path | None = CacheDirOption,
+    client_id: str | None = typer.Option(
+        None,
+        "--client-id",
+        envvar="ROR_CLIENT_ID",
+        help="ROR client id, which raises the rate limit (also ROR_CLIENT_ID "
+        "env, .env, or the user config).",
+    ),
+    max_retries: int | None = RorMaxRetriesOption,
+    min_interval: float | None = RorMinIntervalOption,
+) -> None:
+    """Match an organization name to ROR records.
+
+    Sends ORGANIZATION to ROR's affiliation matcher, which also parses a
+    whole affiliation ("Dept. of Physics, Example University, City"). Prints
+    JSON: the `query`, the ROR id ROR marked `chosen` (null when it chose
+    none), and the ranked `candidates`, each with its ROR id, name, website,
+    domains, country, `score`, `matching_type`, `chosen`, status, types,
+    aliases, and the Wikidata QID ROR records.
+
+    A name match is not identity: read the evidence before taking a
+    candidate ROR did not choose. Exits 1 when ROR returns no candidate.
+    Anonymous requests are paced at one per six seconds; a client id lifts
+    that.
+    """
+    client = RorClient(
+        cache_path=_cache_path("ror", cache, cache_dir),
+        client_id=client_id,
+        **_client_kwargs(max_retries, min_interval),
+    )
+    with _report_errors(requests.RequestException):
+        candidates = client.match_affiliation(name, refresh=refresh)
+    if not candidates:
+        typer.echo(f"no ROR match: {name}", err=True)
+        raise typer.Exit(code=1)
+    chosen = next((c.ror_id for c in candidates if c.chosen), None)
+    _emit(
+        {
+            "query": name,
+            "chosen": chosen,
+            "candidates": [c.as_dict() for c in candidates[:rows]],
+        }
+    )
+
+
+@app.command("wikidata")
+def wikidata_cmd(
+    name: str = typer.Argument(
+        ..., metavar="ORGANIZATION", help="An organization name."
+    ),
+    rows: int = typer.Option(
+        5, "--rows", min=1, max=50, help="Search hits to read (at most 50)."
+    ),
+    refresh: bool = typer.Option(
+        False,
+        "--refresh",
+        help="Search and fetch the items again in place of the cached ones.",
+    ),
+    cache: Path | None = typer.Option(
+        None, "--cache", help=_CACHE_HELP.format(source="wikidata")
+    ),
+    cache_dir: Path | None = CacheDirOption,
+    max_retries: int | None = WikidataMaxRetriesOption,
+    min_interval: float | None = WikidataMinIntervalOption,
+) -> None:
+    """Find Wikidata items for an organization name.
+
+    Searches item labels and aliases, then reads each hit's official website
+    (P856), country (P17), and ROR id (P6782). Prints JSON: the `query` and
+    the `candidates` in search rank order, each with its QID, `url`, label,
+    description, `match_type` (`label` or `alias`) and `match_text`,
+    `website`, `countries`, and `ror_id`.
+
+    A label match is not identity: a short name can rank a town above the
+    organization meant, so read the description and country before taking a
+    hit. Exits 1 when nothing matches. At most three requests, each cached.
+    """
+    client = WikidataClient(
+        cache_path=_cache_path("wikidata", cache, cache_dir),
+        **_client_kwargs(max_retries, min_interval),
+    )
+    with _report_errors(requests.RequestException):
+        candidates = client.lookup(name, rows, refresh=refresh)
+    if not candidates:
+        typer.echo(f"no Wikidata match: {name}", err=True)
+        raise typer.Exit(code=1)
+    _emit({"query": name, "candidates": [c.as_dict() for c in candidates]})
+
+
 def _age(seconds: float) -> str:
     """A rough age for a snapshot."""
     if seconds < 0:
@@ -1334,17 +1645,26 @@ _SETTING_DEFAULTS = {
     "OPENLIBRARY_MIN_INTERVAL": str(OPENLIBRARY_MIN_INTERVAL),
     "LOC_MAX_RETRIES": str(DEFAULT_MAX_RETRIES),
     "LOC_MIN_INTERVAL": str(LOC_MIN_INTERVAL),
+    "ORCID_MAX_RETRIES": str(DEFAULT_MAX_RETRIES),
+    "ORCID_MIN_INTERVAL": str(ORCID_MIN_INTERVAL),
+    "ROR_MAX_RETRIES": str(DEFAULT_MAX_RETRIES),
+    "WIKIDATA_MAX_RETRIES": str(DEFAULT_MAX_RETRIES),
+    "WIKIDATA_MIN_INTERVAL": str(WIKIDATA_MIN_INTERVAL),
 }
 
 
 def _setting_default(env_name: str) -> str:
     """The value a setting takes when nothing sets it.
 
-    Crossref's pacing default follows whether a `mailto` is configured.
+    Crossref's pacing default follows whether a `mailto` is configured, and
+    ROR's whether a client id is.
     """
     if env_name == "CROSSREF_MIN_INTERVAL":
         polite = is_polite(os.environ.get("CROSSREF_MAILTO"))
         return str(CROSSREF_POLITE_MIN_INTERVAL if polite else CROSSREF_MIN_INTERVAL)
+    if env_name == "ROR_MIN_INTERVAL":
+        has_id = bool(os.environ.get("ROR_CLIENT_ID"))
+        return str(ROR_CLIENT_MIN_INTERVAL if has_id else ROR_MIN_INTERVAL)
     return _SETTING_DEFAULTS.get(env_name, "(none)")
 
 
@@ -1395,7 +1715,7 @@ def config_cmd(cache_dir: Path | None = CacheDirOption) -> None:
         raw = os.environ.get(env_name)
         if raw:
             # Never print a credential.
-            value = "(set)" if key == "api_key" else raw
+            value = "(set)" if key in CREDENTIAL_KEYS else raw
             source = _config_sources.get(env_name, "env")
         else:
             value = _setting_default(env_name)
@@ -1406,7 +1726,16 @@ def config_cmd(cache_dir: Path | None = CacheDirOption) -> None:
         typer.echo(f"{label:<{label_width}}  {source:<7}  {value}")
 
     typer.echo()
-    for name in ("openalex", "crossref", "openlibrary", "loc"):
+    cached_sources = (
+        "openalex",
+        "crossref",
+        "openlibrary",
+        "loc",
+        "orcid",
+        "ror",
+        "wikidata",
+    )
+    for name in cached_sources:
         typer.echo(f"{name + ' cache:':<19} {resolve_cache_path(name, root)}")
     verify_root = _verify_root(cache_dir)
     typer.echo(

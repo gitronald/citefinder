@@ -1,8 +1,8 @@
 ---
 name: use-citefinder
-description: Look up DOIs, search Crossref or OpenAlex, resolve book chapters, look up books by ISBN, verify whole `.bib` files, and build a `.bib` from DOIs with `citefinder` — a small Crossref + OpenAlex client (plus Open Library and the Library of Congress for books) with a JSONL cache that survives sessions and remembers 404s. Use this whenever the user wants to verify a DOI, find a paper by author + title, check whether a citation is real, resolve a chapter DOI, look up an arXiv/preprint DOI Crossref doesn't index, find a book's publisher, place of publication, or full title from its ISBN, generate canonical metadata for a reference list, or audit a `.bib` file end-to-end — even when they don't say "Crossref" or "DOI" explicitly. Phrases like "is this paper real?", "find the published version", "look up this citation", "the subagent gave me these papers — verify them", "audit refs.bib", "what's the DOI for X?", or "where was this book published?" should trigger it.
+description: Look up DOIs, search Crossref or OpenAlex, resolve book chapters, look up books by ISBN, verify whole `.bib` files, build a `.bib` from DOIs, check ORCID iDs, find author profiles by name, and match organizations to ROR or Wikidata with `citefinder` — a small client with a JSONL cache that survives sessions and remembers 404s. Use it whenever the user wants to verify a DOI, find a paper by author + title, check whether a citation is real, look up an arXiv DOI Crossref doesn't index, find a book's publisher or place from its ISBN, audit a `.bib` end-to-end, check that an ORCID iD is a person's, tell namesakes apart, tidy profile links, or find an organization's ROR id — even without the words "Crossref" or "DOI". Phrases like "is this paper real?", "look up this citation", "verify these papers", "audit refs.bib", "what's the DOI for X?", "where was this book published?", "is this ORCID hers?", or "what's the ROR id for X?" should trigger it.
 metadata:
-  version: "1.4.0"
+  version: "1.5.0"
 ---
 
 # Use citefinder
@@ -24,6 +24,8 @@ metadata:
 - Building or enriching a bibliography (`.bib`, CSV) from an outline.
 - Building a `.bib` from a list of DOIs, with a record of which fields were copied from a source and which were guessed.
 - Settling an author-name question a work record cannot: the spelling an author's OpenAlex profile prefers today, whether two differently spelled bylines are one person, or whether one author's works are split across two OpenAlex profiles.
+- Checking a person record: whether an ORCID iD is well formed and belongs to the person named, which OpenAlex profile under a name is the one meant, and the canonical form of each profile link.
+- Resolving an organization name or an affiliation string to a ROR record or a Wikidata item, with its website and country.
 
 ## Install / availability check
 
@@ -52,7 +54,7 @@ To change this content, edit `citefinder/prompts/skills/use-citefinder/` in
 the citefinder repo and release; there is nothing to re-copy. `{cli} install --check`
 verifies the *stub*, which changes rarely.
 
-## Six core operations
+## Seven core operations
 
 ### 1. Verify a single DOI
 
@@ -212,6 +214,25 @@ The build makes no network request. Each DOI in `dois.txt` needs its lookup cach
 
 Every field is labeled `copied`, `normalized`, `inferred`, or `override` in `provenance.jsonl`, written under the cache root beside the DOI list, and the command ends by listing each inferred field with its reason. **An inferred field is a guess to check, not a finding**: a family name split from an OpenAlex name string, a print year chosen over an online one, a title whose capitals or markup were changed. Check it against the article, and record the fix in `overrides.toml`; never hand-edit the generated `.bib`, which the next build overwrites. Load `{cli} doc use-citefinder/build-bib` before writing an override or reading a provenance line.
 
+### 7. Look up people and organizations
+
+Four commands, each a report of candidates with evidence, never an answer. Nothing is merged or written back; choosing a candidate is your call, and a name match alone is never identity.
+
+```bash
+{cli} orcid 0000-0002-1825-0097 --name "Josiah Carberry"     # iD, record, and name check
+{cli} orcid 0000-0002-1825-0097 --offline                    # check digit only, no request
+{cli} person "Jane Doe" --institution "Example University" --since 2022 --coauthor-of "John Roe"
+{cli} ror "Department of Physics, Stanford University"       # ROR affiliation matcher
+{cli} wikidata "Stanford University"                         # label and alias search
+```
+
+- **`orcid`** prints a `verdict` with the record's public names. `bad-checksum` (a typo, found offline), `not-found`, and `name-mismatch` (the family name differs) mean the iD is wrong for the person, and exit 1, as does `error` (re-run it). `name-partial` (the family name matches and the rest differs, or only an other name on the record matches it) and `name-absent` (the record hides its names) are unconfirmed, not wrong: show the user the `detail` rather than drop the iD. The check judges the family name because records split names unpredictably (a whole name under given names, a middle name under family name).
+- **`person`** lists every OpenAlex profile under the name with its ORCID, last known institutions, and works count; the leading ones (`--max-candidates`, default 5) also get topics, recent works, and the works shared with each `--coauthor-of` name. Tell namesakes apart by institution, topics, and co-authors. A profile whose `name_match` is set but whose `display_name_match` is null prefers another person's name and has usually absorbed other people's works; a dozen or more institutions is the same sign. Works come from the first page of 200; `works_cut_short` marks a profile with more, where a recent or shared work may be missed. A shared work's `match` is `strong` or `weak`; `weak` is an initial or a partial name (`J. Roe` for `John Roe`), which any namesake satisfies, so do not count it as evidence alone. `--institution` is a hint that reads matching profiles first, not proof; it matches whole words in order, so give the institution's name as OpenAlex writes it, not an acronym.
+- **`ror`** prints the `chosen` ROR id when ROR's matcher picked one, and the ranked `candidates` with score, website, country, and the Wikidata QID ROR records. Without a `chosen`, read the candidates: a high score on a similar name is not the organization. It also parses whole affiliation strings, so pass the department line as written. Anonymous requests are paced at one per six seconds; a ROR client id (`ROR_CLIENT_ID`, or `client_id` under `[ror]` in the user config) lifts that.
+- **`wikidata`** finds organizations ROR lacks (companies, nonprofits). Each hit carries `match_type`: an `alias` hit can be an unrelated item, so read the `description` and `countries`. A `ror_id` that equals ROR's chosen id cross-checks the two.
+
+To normalize the links on a person record in Python, use `citefinder.identifiers`: `normalize("linkedin", value)` and its siblings return the canonical URL, or the value unchanged when it does not parse (never `None` unless it is `n/a`); `valid_orcid` checks a check digit; `misplaced("website", url)` names the kind a URL belongs to when it sits in the wrong field.
+
 ## Key behaviors to know
 
 - **Cache path:** check for a project config before passing `--cache`. A repo that sets `cache_dir` in `citefinder.toml` (or `[tool.citefinder]` in `pyproject.toml`) already routes every command's cache there — lookups to `<cache_dir>/<source>.jsonl`, `verify` to `<cache_dir>/<bib-dir>[-<bib-stem>]/<source>/` — from any working directory inside it. `{cli} config` prints where a lookup will write and why (`flag`, `env`, `project`, `user`, or `default`). Without a config the default is `~/.cache/citefinder/<source>.jsonl`; pass `--cache-dir` (or `--cache` for one file) only when there is no project config and you want results committed alongside an outline so collaborators don't re-query.
@@ -269,7 +290,7 @@ For a **quick paste-ready BibTeX string** from one DOI or a query, use [`fetchbi
 
 Drop down to raw HTTP (`requests.get("https://api.crossref.org/...")`) only if you need:
 
-- Crossref or OpenAlex endpoints citefinder doesn't wrap (Crossref `/funders`, `/journals`, `/types`; OpenAlex `/institutions`, `/sources`). Author search by name is in the library only (`OpenAlexClient.search_authors`); `{cli} author` and `{cli} author-fragments` take an author ID or ORCID.
+- Crossref or OpenAlex endpoints citefinder doesn't wrap (Crossref `/funders`, `/journals`, `/types`; OpenAlex `/institutions`, `/sources`). `{cli} author` and `{cli} author-fragments` take an author ID or ORCID; `{cli} person` takes a name.
 - A one-off query you specifically don't want cached.
 - Streaming through large result sets via `cursor` pagination.
 

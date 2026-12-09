@@ -16,6 +16,14 @@ for records that exist in both. Crossref is still available via the
 `crossref` subcommand for its own workflows (book-chapter lookup, the
 canonical published-deposit metadata).
 
+Beside works, it looks up people and organizations: an ORCID iD checked
+against its public record and a person's name, the OpenAlex author profiles
+under a name with what tells namesakes apart, and an organization name
+matched to [ROR](https://ror.org) and [Wikidata](https://www.wikidata.org)
+records. Each returns candidates with their evidence, never a single answer.
+`citefinder.identifiers` gives the canonical URL form of the profile links a
+person record carries.
+
 ## Configuration
 
 OpenAlex works without authentication, but a free API key gives you higher
@@ -59,6 +67,19 @@ min_interval = 1.0
 [loc]                           # Library of Congress; no contact parameter
 max_retries = 3
 min_interval = 1.0
+
+[orcid]                         # ORCID public API; anonymous, no contact sent
+max_retries = 3
+min_interval = 0.25
+
+[ror]                           # ROR affiliation matching
+client_id = "your-ror-client-id"  # user config or .env only, like api_key
+max_retries = 3
+min_interval = 6.0              # the default anonymously; 0.2 with a client id
+
+[wikidata]                      # Wikidata entity search; no contact sent
+max_retries = 3
+min_interval = 0.5
 ```
 
 In `pyproject.toml` the same keys sit under `[tool.citefinder]`,
@@ -69,7 +90,7 @@ Precedence, highest first:
 | Source | Names |
 |---|---|
 | CLI flag | `--cache`, `--out`, `--cache-dir`, `--api-key`, `--mailto`, `--max-retries`, `--min-interval` |
-| Shell environment, then a project-local `.env` (cwd or any parent) | `CITEFINDER_CACHE_DIR`, `OPENALEX_API_KEY`, `OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `OPENLIBRARY_MAILTO`, and `<SOURCE>_MAX_RETRIES` / `<SOURCE>_MIN_INTERVAL` for `OPENALEX`, `CROSSREF`, `OPENLIBRARY`, and `LOC` |
+| Shell environment, then a project-local `.env` (cwd or any parent) | `CITEFINDER_CACHE_DIR`, `OPENALEX_API_KEY`, `OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `OPENLIBRARY_MAILTO`, `ROR_CLIENT_ID`, and `<SOURCE>_MAX_RETRIES` / `<SOURCE>_MIN_INTERVAL` for `OPENALEX`, `CROSSREF`, `OPENLIBRARY`, `LOC`, `ORCID`, `ROR`, and `WIKIDATA` |
 | Project config | `citefinder.toml` or `[tool.citefinder]` in `pyproject.toml` |
 | User config | `~/.config/citefinder/config.toml` |
 | Built-in default | `~/.cache/citefinder/` for lookups, `data/citefinder/` under cwd for `verify`, 3 retries, `0.1` s / `0` s pacing |
@@ -87,8 +108,8 @@ resolves against the working directory, as flags do. An explicit `--cache`
 (lookups) or `--out` (`verify`) always wins.
 
 **Keep secrets out of the project config.** It is meant to be committed, so
-an `api_key` there is ignored with a warning — put it in `.env` or the user
-config. `mailto` is fine to commit. The user config is plain text; if your
+an `api_key` or a ROR `client_id` there is ignored with a warning — put it
+in `.env` or the user config. `mailto` is fine to commit. The user config is plain text; if your
 environment is shared, `chmod 600 ~/.config/citefinder/config.toml` so it's
 only readable by you.
 
@@ -405,6 +426,58 @@ Every field is a `BookField` carrying its `source`: `loc` for the catalog record
 
 `verify_entry(entry, source, books=BookLookup(openlibrary, loc))` uses the chain for `@book`, `@inbook`, and `@incollection` entries that carry an `isbn` and no `doi` (`method="isbn"`), checking title, year, and first contributor as the DOI path does and filling `Result.suggestions` with what the bib should add or change (a missing `location`, a dropped subtitle) and where each value came from. A bib `publisher` that names only the imprint is not flagged. A chapter entry is checked as its container: `booktitle` and `editor` stand in for `title` and `author`. Entries without an `isbn` keep their source verdict and get Open Library search hits as `candidates`, each with an `isbn` to confirm.
 
+### People and organizations
+
+```python
+from citefinder import (
+    OpenAlexClient,
+    OrcidClient,
+    RorClient,
+    WikidataClient,
+    find_person,
+    verify_orcid,
+)
+from citefinder.identifiers import misplaced, normalize, valid_orcid
+
+# An ORCID iD: check digit, public record, and the record's names
+check = verify_orcid(
+    "0000-0002-1825-0097", "Josiah Carberry", OrcidClient(cache_path="orcid.jsonl")
+)
+check.verdict  # OrcidVerdict.OK
+check.names  # OrcidNames(given='Josiah', family='Carberry', credit=None, other=[...])
+valid_orcid("0000-0002-1825-0098")  # False: the check digit is wrong, no request made
+
+# The OpenAlex profiles under a name, the leading ones read in full
+report = find_person(
+    OpenAlexClient(cache_path="openalex.jsonl"),
+    "Jane Doe",
+    institution="Example University",
+    since=2022,
+    coauthors=["John Roe"],
+)
+for candidate in report.candidates:
+    print(candidate.display_name, candidate.orcid, candidate.last_known_institutions)
+
+# An organization name or a whole affiliation string
+RorClient(cache_path="ror.jsonl").match_affiliation(
+    "Dept. of Physics, Stanford University"
+)
+WikidataClient(cache_path="wikidata.jsonl").lookup("Stanford University")
+
+# Profile links in canonical form; what does not parse comes back unchanged
+normalize("twitter", "@jane_doe")  # 'https://x.com/jane_doe'
+normalize("linkedin", "linkedin.com/in/jane-doe/?utm_source=share")
+misplaced("website", "https://www.linkedin.com/in/jane-doe")  # 'linkedin'
+```
+
+`verify_orcid` reads `/v3.0/{iD}/personal-details` from ORCID's public API, anonymously, and judges the record's names against the name on the family name, since records split names in ways the fields do not promise (a whole name under given names, a middle name under family name). Its verdicts: `ok`, `name-partial` (the family name matches and the rest differs, or only an other name on the record matches), `name-absent` (the record hides its names), `name-mismatch`, `not-found`, `bad-checksum`, and `error` (the request failed). Names are compared with the same folding and initials rule as `author-fragments` (`fragments.match_names`).
+
+`find_person` searches author profiles by name, then reads the profile (its topics) and the first works page of each leading candidate: the most recent works, and the works shared with each named co-author, each with a `match` of `strong` or `weak` (an initial or a partial name, which any namesake satisfies). The `institution` hint matches whole words in order, so `Sample` finds `Sample Institute` and `Sam` does not. `name_match` is the best match over every spelling on a profile, and `display_name_match` the preferred spelling's alone; a profile whose preferred name does not match while another spelling does has usually absorbed other people's works.
+
+`RorClient.match_affiliation` uses ROR's affiliation matcher, which also parses a whole affiliation line; each `RorCandidate` carries the score, the matching type, and whether ROR `chosen` it. Anonymous requests are paced at one per six seconds (ROR allows 50 in five minutes); a client id from ROR, passed as `client_id` or set as `ROR_CLIENT_ID`, raises the limit and goes in a header, never a cache key. `WikidataClient.lookup` searches labels and aliases and reads each hit's website (P856), countries (P17), and ROR id (P6782), at most three requests. A label match is not identity for either: read the description, country, and website before taking a candidate.
+
+None of these sends a personal contact: ORCID asks for none, and ROR and Wikidata get the package's User-Agent.
+
 ### Bib ↔ table
 
 A `.bib` file can be loaded into a wide polars DataFrame (one row per entry, one column per field) for inspection or bulk editing, then serialized back:
@@ -434,6 +507,15 @@ citefinder authors-from-cache data/citefinder/paper/openalex/openalex.jsonl --sa
 citefinder author-fragments A5012345678                  # other profiles that may be this author, each assessed
 citefinder author-fragments A5012345678 --all            # ...listing the `different` and `unchecked` ones too
 citefinder author-fragments A5012345678 --refresh        # ...refetching what the cache holds
+
+# People and organizations
+citefinder orcid 0000-0002-1825-0097 --name "Josiah Carberry"   # iD, record, and name check
+citefinder orcid 0000-0002-1825-0097 --offline           # check digit only, no request
+citefinder person "Jane Doe"                             # OpenAlex profiles under the name
+citefinder person "Jane Doe" --institution "Example University" --since 2022 --coauthor-of "John Roe"
+citefinder ror "Stanford University"                     # ROR affiliation matching
+citefinder ror "Dept. of Physics, Stanford University, Stanford, CA"   # ...a whole affiliation line
+citefinder wikidata "Stanford University"                # Wikidata items with website, country, ROR id
 
 # Crossref
 citefinder crossref doi 10.1126/science.aap9559 --mailto you@example.com
@@ -505,6 +587,8 @@ With `--books`, a book entry that has an `isbn` and no `doi` is checked against 
 
 `author-fragments` settles which. It takes an author ID or an ORCID, searches OpenAlex for profiles under a compatible name, sets aside those with a different ORCID, and compares the works of the rest with the anchor's. It prints JSON: the `anchor`, the `searches` made, the `candidates` with a `verdict`, a `reason`, and the `evidence` (duplicate titles with `doi_on` naming the record that carries the DOI, shared co-authors out of how many, the works compared out of how many the candidate has, shared fields and institutions), `counts` of every profile returned by how it was settled, and a `budget` with the searches, works lists, and network calls made and the credit balance before and after. `likely-fragment` and `possible` candidates are listed; `different` and `unchecked` ones are counted, and listed with `--all`. `--max-searches` (default 3) and `--max-candidates` (default 50) cap the cost, and the stderr summary says what each left out, when a search returned fewer profiles than matched, and when the anchor's name gave nothing to search. Everything is cached, so a re-run is free; `--refresh` fetches the searches and works lists again.
 
+`orcid` prints the iD's `verdict`, a `detail`, its `url`, and the record's public `names`, and exits 1 on `bad-checksum`, `not-found`, `name-mismatch`, or `error`; `--offline` stops after the check digit and writes nothing. `person` prints the name search's candidates as JSON (ORCID, last known institutions, works count, `name_match`, `display_name_match`, `institution_match`, and for the first `--max-candidates`, default 5, topics, `recent` works, and `shared_works` per `--coauthor-of` name), with a summary on stderr saying what it left out. `ror` prints the `chosen` ROR id (null when ROR chose none) and the ranked `candidates`; `wikidata` prints the hits with how each matched. Both exit 1 when nothing matches. All four cache what they fetch under `<cache_dir>/<source>.jsonl` (`orcid`, `openalex`, `ror`, `wikidata`), and none merges or writes a choice back.
+
 `bib-to-table` and `table-to-bib` are inverses: the first turns a `.bib` into a wide table (terminal view by default, `--csv` for piping), the second reads such a CSV back into a `.bib`. Useful for spreadsheet-style review or bulk edits before regenerating the file. The round-trip is lossless on data; within-entry field order and source-file formatting are not preserved. Input that cannot round-trip — a bib field named `key` or `entry_type`, a cell with unbalanced braces — is refused with an error and exit 1 rather than written out with data silently lost.
 
 `build-bib` writes the `.bib` and, under the cache root in the directory `verify` uses for that bib, a `provenance.jsonl` with one line per entry: every field, where it came from, and whether it was copied, normalized, inferred, or overridden. It ends by listing each inferred field with its reason. A fix goes in `overrides.toml` in that directory, keyed by DOI with a `field`, a `value`, and a `reason`, and the field is labeled `override` on the next build. The build reads only cached lookups: a DOI that was never looked up is an error naming the command to run.
@@ -540,7 +624,8 @@ With `--books`, a book entry that has an `isbn` and no `doi` is checked against 
   `CROSSREF_MAX_RETRIES` in the env or `max_retries` in `config.toml`.
 - `--min-interval SECONDS` — Minimum gap between consecutive requests.
   Default `0.1` for OpenAlex; for Crossref `1.0`, or `0.34` with a `mailto`
-  set; `1.0` for Open Library and the Library of Congress. Also
+  set; `1.0` for Open Library and the Library of Congress; `0.25` for ORCID;
+  `6.0` for ROR, or `0.2` with a client id; `0.5` for Wikidata. Also
   `OPENALEX_MIN_INTERVAL` / `CROSSREF_MIN_INTERVAL` in the env or
   `min_interval` in `config.toml`.
   `verify` reads the variables for whichever `--source` it runs against.

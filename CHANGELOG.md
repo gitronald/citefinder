@@ -81,6 +81,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The `use-citefinder` skill (now 1.4.0) covers `build-bib` as a sixth core
   operation, with a `build-bib` reference for the labels and the corrections
   file.
+- `citefinder.identifiers`: canonical URL forms for the identifiers and
+  profile links a person record carries (ORCID, Google Scholar, LinkedIn,
+  Bluesky, Threads, Twitter/X, and a website), from a bare iD or handle, a
+  URL with a tracking query, or a link a mail gateway rewrote
+  (`unwrap_defended`). A value that cannot be parsed comes back unchanged,
+  and only a not-applicable token (`n/a`, `none`, `-`) becomes `None`.
+  `valid_orcid` checks an iD's check digit offline, and `misplaced` names
+  the kind a URL belongs to when it was given as another (a LinkedIn URL
+  given as a website). Standard library only.
+- `citefinder orcid <iD> [--name <name>]` checks an ORCID iD: its check
+  digit, its public record (`/v3.0/{iD}/personal-details`, anonymous, cached,
+  404s remembered), and the record's names against `--name`, judged on the
+  family name. Verdicts: `ok`, `name-partial`, `name-absent`,
+  `name-mismatch`, `not-found`, `bad-checksum`, and `error`; `--offline`
+  stops after the check digit. `OrcidClient` and `verify_orcid` are the
+  library form.
+- `citefinder person <name>` lists the OpenAlex author profiles under a
+  name with what tells namesakes apart: each one's ORCID, last known
+  institutions, works count, how well its names match (`name_match`, and
+  `display_name_match` for the preferred spelling alone), and, for the
+  leading candidates, topics and recent works. `--institution` reads the
+  profiles at a matching institution first (whole words of its name, in
+  order), `--since` limits the recent works, and `--coauthor-of`
+  (repeatable) lists the works shared with a named person, each marked
+  `strong` or `weak` by how firmly that name matched. `find_person` is the
+  library form.
+- `citefinder ror <organization>` matches a name or a whole affiliation
+  string with ROR's affiliation matcher and prints the ranked candidates
+  with ROR id, name, website, domains, country, score, matching type,
+  aliases, the Wikidata QID ROR records, and whether ROR chose one.
+  Anonymous requests are paced at one per six seconds; a ROR client id
+  (`--client-id`, `ROR_CLIENT_ID`, or `client_id` under `[ror]` in the user
+  config) lifts that. `RorClient` is the library form.
+- `citefinder wikidata <organization>` searches Wikidata labels and aliases
+  and prints each hit's QID, label, description, how it matched, official
+  website (P856), countries (P17), and ROR id (P6782). `WikidataClient` is
+  the library form.
+- `[orcid]`, `[ror]`, and `[wikidata]` config sections (`max_retries`,
+  `min_interval`, and the ROR `client_id`), with `ORCID_*`, `ROR_*`, and
+  `WIKIDATA_*` env names. A `client_id` is kept out of a project config, as
+  an `api_key` is. The cache commands route the new sources' rows by host.
+- The `use-citefinder` skill (now 1.5.0) covers the people and organization
+  lookups as a seventh core operation.
 
 ### Changed
 

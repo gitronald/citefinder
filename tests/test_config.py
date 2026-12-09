@@ -502,3 +502,38 @@ def test_config_verify_output_is_where_verify_writes(
     assert expected == tmp_path / "caches" / "paper" / "openalex"
     assert (expected / "results.json").is_file()
     assert captured["cache_path"] == expected / "openalex.jsonl"
+
+
+def test_project_ror_client_id_is_ignored_with_a_warning(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    project_dir = tmp_path / "proj"
+    write_project_config(project_dir, '[ror]\nclient_id = "leaked"\n')
+    monkeypatch.chdir(project_dir)
+
+    _load_configs()
+
+    assert "warning: ignoring ror.client_id in" in capsys.readouterr().err
+    assert "ROR_CLIENT_ID" not in os.environ
+
+
+def test_config_reports_the_people_and_organization_sources(
+    tmp_path: Path, monkeypatch
+) -> None:
+    write_user_config(tmp_path, '[ror]\nclient_id = "secret"\n')
+    _load_configs()
+    out = runner.invoke(app, ["config", "--cache-dir", "c"]).output
+    rows = config_rows(out)
+    assert rows["ror.client_id"] == ("user", "(set)")
+    assert "secret" not in out
+    # With a client id the reported default is the faster pacing it allows.
+    assert rows["ror.min_interval"] == ("default", "0.2")
+    assert rows["orcid.min_interval"] == ("default", "0.25")
+    assert rows["orcid.max_retries"] == ("default", "3")
+    assert rows["wikidata.min_interval"] == ("default", "0.5")
+    for source in ("orcid", "ror", "wikidata"):
+        assert f"{source + ' cache:':<19} {tmp_path / 'c' / source}.jsonl" in out
+
+    monkeypatch.delenv("ROR_CLIENT_ID")
+    rows = config_rows(runner.invoke(app, ["config"]).output)
+    assert rows["ror.min_interval"] == ("default", "6.0")
