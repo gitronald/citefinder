@@ -1,7 +1,7 @@
 ---
 id: 25
 slug: package-review-fixes
-status: active
+status: implemented
 branch: feature/025-package-review-fixes
 created: 2026-12-09T12:21:35-08:00
 concluded:
@@ -154,3 +154,4 @@ Finding numbers below are `pass.finding` (2.1 is pass 2, finding 1).
     - The owner marker adopts a folder with no marker, or one whose recorded bib no longer exists, and refuses only a different bib that is still there.
     - 3.3: the recipe reads the shared file under the run's own and keys by the requested DOI; it does not import `build.cached_lookups`, to stay on public names. A DOI holding `%`, `#`, or `?` is not re-encoded there.
     - 3.18: the four skill-version notes under Unreleased became one (1.6.0); released entries are untouched.
+- **2026-12-09T12:44:20-08:00** — Implemented: 28 commits ahead of `dev`.
