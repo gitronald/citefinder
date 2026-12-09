@@ -10,7 +10,7 @@ with where it came from and whether it was copied or guessed.
 Only the bib belongs in a project's repository. The rest sits under the cache
 root, in the directory `verify` already uses for that bib
 (`<root>/<bib-dir>[-<bib-stem>]/`, with no stem suffix for `refs.bib`). For a
-bib at `reports/background/refs.bib` and the default root:
+bib at `reports/background/refs.bib` and `data/citefinder` as the root:
 
 ```
 data/citefinder/crossref.jsonl                  # records, shared by every bib
@@ -26,19 +26,22 @@ lines and lines starting with `#` are skipped, and a repeated DOI is read
 once.
 
 ```bash
-# Cache each DOI's lookup in both sources, into the build's root
+# Cache each DOI's lookup in both sources, into the build's root,
+# skipping the blank and comment lines the build skips
+grep -v -e '^[[:space:]]*$' -e '^[[:space:]]*#' data/citefinder/background/dois.txt |
 while read -r doi; do
   citefinder crossref doi "$doi" --cache-dir data/citefinder > /dev/null
   citefinder doi "$doi" --cache-dir data/citefinder > /dev/null
-done < data/citefinder/background/dois.txt
+done
 
-citefinder build-bib reports/background/refs.bib
-citefinder build-bib reports/background/refs.bib --strict   # fail on any guess
+citefinder build-bib reports/background/refs.bib --cache-dir data/citefinder
+citefinder build-bib reports/background/refs.bib --cache-dir data/citefinder --strict   # fail on any guess
 ```
 
-The lookup commands default to `~/.cache/citefinder`, so pass `--cache-dir`
-(or set `cache_dir` in a project config) to put the records where the build
-reads them. A lookup that finds nothing prints `not found` and exits 1; the
+The lookup commands default to `~/.cache/citefinder` and `build-bib` has no
+default root, so pass `--cache-dir` to both (or set `cache_dir` in a project
+config once) to put the records where the build reads them. A lookup that
+finds nothing prints `not found` and exits 1; the
 404 is cached all the same, which is what the build needs. `crossref doi`
 skips a DataCite DOI with a note and caches nothing, which the build expects.
 
