@@ -545,10 +545,11 @@ def _bib_root(cache_dir: Path | None, also: str = "") -> Path:
         typer.echo(
             "Error: no cache directory is set, so there is nowhere to keep this "
             "bib's files.\n"
-            "Set one with --cache-dir, CITEFINDER_CACHE_DIR, or `cache_dir` in "
-            f"citefinder.toml or the user config{also}.\n"
-            'A citefinder.toml holding `cache_dir = "data/citefinder"` keeps the '
-            "folder earlier versions used by default.",
+            "Set one with --cache-dir, CITEFINDER_CACHE_DIR, or `cache_dir` "
+            "under [tool.citefinder] in pyproject.toml (in a citefinder.toml "
+            f"where there is no pyproject.toml) or in the user config{also}.\n"
+            '`cache_dir = "data/citefinder"` there keeps the folder earlier '
+            "versions used by default.",
             err=True,
         )
         raise typer.Exit(code=2)
@@ -620,7 +621,7 @@ def _check_bib_owner(side: Path, bib_file: Path) -> None:
         f"{bib} resolves to the same folder, which is named for the bib's "
         "directory alone.\n"
         "Give one of them its own cache directory (--cache-dir, or `cache_dir` "
-        "in a citefinder.toml beside it).",
+        "in a project config beside it).",
         err=True,
     )
     raise typer.Exit(code=1)

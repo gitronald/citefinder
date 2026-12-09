@@ -37,15 +37,17 @@ too, but it changed neither the budget nor the cost of a call when measured
 
 The CLI reads its settings from two TOML files plus the environment:
 
-- **Project config** — `citefinder.toml`, or a `[tool.citefinder]` table in
-  `pyproject.toml`, found by walking up from the working directory. The
-  nearest one wins; in one directory `citefinder.toml` beats
-  `pyproject.toml`. Meant to be committed: where a repo's caches go, which
+- **Project config** — a `[tool.citefinder]` table in `pyproject.toml`, or a
+  `citefinder.toml` for a repo with no `pyproject.toml` (a paper's LaTeX
+  repo, say), found by walking up from the working directory. No new file is
+  needed where a `pyproject.toml` exists. The nearest one wins; in one
+  directory `citefinder.toml` beats `pyproject.toml`. Meant to be committed: where a repo's caches go, which
   contact address it sends.
 - **User config** — `~/.config/citefinder/config.toml` (honors
   `$XDG_CONFIG_HOME`). Per machine: credentials and personal defaults.
 
-Both take the same keys; every one is optional:
+Both take the same keys; every one is optional. As a `citefinder.toml` or the
+user config:
 
 ```toml
 cache_dir = "data/citefinder"   # relative: to this file's directory
@@ -93,7 +95,7 @@ Precedence, highest first:
 |---|---|
 | CLI flag | `--cache`, `--out`, `--cache-dir`, `--api-key`, `--mailto`, `--max-retries`, `--min-interval` |
 | Shell environment, then a project-local `.env` (cwd or any parent) | `CITEFINDER_CACHE_DIR`, `OPENALEX_API_KEY`, `OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `OPENLIBRARY_MAILTO`, `ROR_CLIENT_ID`, and `<SOURCE>_MAX_RETRIES` / `<SOURCE>_MIN_INTERVAL` for `OPENALEX`, `CROSSREF`, `OPENLIBRARY`, `LOC`, `ORCID`, `ROR`, and `WIKIDATA` |
-| Project config | `citefinder.toml` or `[tool.citefinder]` in `pyproject.toml` |
+| Project config | `[tool.citefinder]` in `pyproject.toml`, or `citefinder.toml` |
 | User config | `~/.config/citefinder/config.toml` |
 | Built-in default | `~/.cache/citefinder/` for lookups, none for `verify` and `build-bib` (they stop and ask for a cache directory), 3 retries, and each source's own pacing (see [Rate limits and retries](#rate-limits-and-retries)) |
 
@@ -108,7 +110,7 @@ naming the ways to set a root (`--cache-dir`, `CITEFINDER_CACHE_DIR`, or
 directory. `verify --out DIR` needs no root: its fallback is then the shared
 cache under `~/.cache/citefinder/`. A relative `cache_dir` in a
 config file resolves against that file's directory, so `data/citefinder` in a
-repo's `citefinder.toml` means the repo's `data/citefinder` from any working
+repo's project config means the repo's `data/citefinder` from any working
 directory inside it; a relative `--cache-dir` or `CITEFINDER_CACHE_DIR`
 resolves against the working directory, as flags do. An explicit `--cache`
 (lookups) or `--out` (`verify`) always wins.

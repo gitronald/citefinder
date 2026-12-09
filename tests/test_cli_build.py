@@ -98,7 +98,12 @@ def test_no_cache_directory_is_an_error_that_says_how_to_set_one(
 
     assert result.exit_code == 2
     assert "no cache directory is set" in result.output
-    for way in ("--cache-dir", "CITEFINDER_CACHE_DIR", "citefinder.toml"):
+    for way in (
+        "--cache-dir",
+        "CITEFINDER_CACHE_DIR",
+        "pyproject.toml",
+        "citefinder.toml",
+    ):
         assert way in result.output
     assert not BIB.exists()
 

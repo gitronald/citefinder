@@ -135,7 +135,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Breaking:** `verify` and `build-bib` no longer default to
   `data/citefinder/` under the working directory. With no cache directory set
   they exit 2 and name the ways to set one: `--cache-dir`,
-  `CITEFINDER_CACHE_DIR`, or `cache_dir` in `citefinder.toml` or the user
+  `CITEFINDER_CACHE_DIR`, or `cache_dir` in a project config (`[tool.citefinder]`
+  in `pyproject.toml`, or a `citefinder.toml` where there is none) or the user
   config. `cache_dir = "data/citefinder"` in a project config keeps the old
   folder. `verify --out` still needs no root, and its fallback is then the
   shared cache under `~/.cache/citefinder/`.

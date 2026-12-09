@@ -64,7 +64,7 @@ mailto = "you@example.com"
 
 Each section is optional; omit anything you don't need. The file is plain-text — recommend `chmod 600` so it's only readable by the user.
 
-The CLI picks the config up automatically; project-local `.env` and shell env still override it. A repo can also commit a **project config** — `citefinder.toml`, or `[tool.citefinder]` in `pyproject.toml`, found by walking up from the working directory — with the same keys minus `api_key` (a key there is ignored with a warning, since the file is meant to be committed). Typically it carries `cache_dir` and `mailto`; it sits between the env and the user config in precedence (flag > env and `.env` > project > user > default). `{cli} config` prints the resolved result with each value's source. For programmatic library use, neither file is auto-loaded — pass `api_key=...` and `mailto=...` explicitly or set the env vars before constructing the client.
+The CLI picks the config up automatically; project-local `.env` and shell env still override it. A repo can also commit a **project config** — `[tool.citefinder]` in `pyproject.toml`, or a `citefinder.toml` where there is no `pyproject.toml`, found by walking up from the working directory — with the same keys minus `api_key` (a key there is ignored with a warning, since the file is meant to be committed). Typically it carries `cache_dir` and `mailto`; it sits between the env and the user config in precedence (flag > env and `.env` > project > user > default). `{cli} config` prints the resolved result with each value's source. For programmatic library use, neither file is auto-loaded — pass `api_key=...` and `mailto=...` explicitly or set the env vars before constructing the client.
 
 ## Picking `mailto`
 

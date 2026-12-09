@@ -156,3 +156,4 @@ Finding numbers below are `pass.finding` (2.1 is pass 2, finding 1).
     - 3.18: the four skill-version notes under Unreleased became one (1.6.0); released entries are untouched.
 - **2026-12-09T12:44:20-08:00** — Implemented: 28 commits ahead of `dev`.
 - **2026-12-09T12:52:58-08:00** — Reactivated: back to active after review.
+- **2026-12-09T12:53:28-08:00** — At the owner's request, the no-cache-directory error, the README, the skill, and the changelog now lead with `[tool.citefinder]` in `pyproject.toml` and name `citefinder.toml` as the form for a repo with no `pyproject.toml`. Support for both is unchanged.
