@@ -193,6 +193,13 @@ def test_shared_works_per_coauthor(client: FakeOpenAlex) -> None:
         "A paper with a co-author",
         "An undated note",
     ]
+    # An initial is a weak match: any R. Roe satisfies it.
+    assert {w["match"] for w in jane.shared_works["R. Roe"]} == {"weak"}
+    full = find_person(client, "Jane Doe", coauthors=["Richard Roe"]).candidates[0]
+    assert [(w["title"], w["match"]) for w in full.shared_works["Richard Roe"]] == [
+        ("A paper with a co-author", "strong"),
+        ("An undated note", "strong"),
+    ]
     assert jane.shared_works["Nobody Else"] == []
     # The candidate's own authorship never counts as a co-author.
     own = find_person(client, "Jane Doe", coauthors=["Jane Doe"]).candidates[0]
@@ -212,6 +219,28 @@ def test_an_institution_hint_reads_its_matches_first(client: FakeOpenAlex) -> No
     assert jane.institution_match is False and jane.works_read is None
     assert middle.recent == [] and middle.topics == []
     assert client.asked == ["search Jane Doe 10", "profile A3", "works A3"]
+
+
+@pytest.mark.parametrize(
+    ("hint", "matches"),
+    [
+        ("Sample Institute", True),
+        ("sample", True),
+        ("Institute", True),
+        # Whole words only: a hint is not found inside a longer word.
+        ("Sam", False),
+        ("ample", False),
+        ("tit", False),
+        # In order, and next to each other.
+        ("Institute Sample", False),
+    ],
+)
+def test_an_institution_hint_matches_whole_words(
+    client: FakeOpenAlex, hint: str, matches: bool
+) -> None:
+    report = find_person(client, "Jane Doe", institution=hint)
+    absorbed = next(c for c in report.candidates if c.display_name == "John Roe")
+    assert absorbed.institution_match is matches
 
 
 def test_a_blank_hint_is_no_hint(client: FakeOpenAlex) -> None:

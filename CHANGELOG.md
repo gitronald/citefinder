@@ -102,9 +102,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   institutions, works count, how well its names match (`name_match`, and
   `display_name_match` for the preferred spelling alone), and, for the
   leading candidates, topics and recent works. `--institution` reads the
-  profiles at a matching institution first, `--since` limits the recent
-  works, and `--coauthor-of` (repeatable) lists the works shared with a
-  named person. `find_person` is the library form.
+  profiles at a matching institution first (whole words of its name, in
+  order), `--since` limits the recent works, and `--coauthor-of`
+  (repeatable) lists the works shared with a named person, each marked
+  `strong` or `weak` by how firmly that name matched. `find_person` is the
+  library form.
 - `citefinder ror <organization>` matches a name or a whole affiliation
   string with ROR's affiliation matcher and prints the ranked candidates
   with ROR id, name, website, domains, country, score, matching type,

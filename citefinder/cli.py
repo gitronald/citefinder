@@ -1030,9 +1030,9 @@ def person_cmd(
     institution: str | None = typer.Option(
         None,
         "--institution",
-        help="Part of an institution name. Profiles whose last known "
-        "institutions contain it are read first; the rest are listed without "
-        "their works.",
+        help="One or more whole words of an institution name. Profiles whose "
+        "last known institutions contain them, in order, are read first; the "
+        "rest are listed without their works.",
     ),
     since: int | None = typer.Option(
         None, "--since", help="List recent works from this year on."

@@ -3,15 +3,17 @@
 `find_person` searches author profiles by name (`OpenAlexClient.
 search_authors`'s page) and, for the leading candidates, reads the profile
 (its topics) and the first page of its works (`author_works_page`): the
-recent works, and, per named co-author, the works the two share. A name
+recent works, and, per named co-author, the works the two share, each marked
+with how firmly the co-author's name matched. A name
 search returns every profile under the name, so the report lists each
 candidate's ORCID, last known institutions, and works count beside how well
 its name matches.
 
 `institution` is a hint, not a filter on the search: a candidate whose last
-known institutions contain it is read first, and one whose institutions do
-not is listed without its works. Choosing a candidate, and deciding that two
-profiles are one person, is the caller's work.
+known institutions contain its words (whole words, in order) is read first,
+and one whose institutions do not is listed without its works. Choosing a
+candidate, and deciding that two profiles are one person, is the caller's
+work.
 
 Requests: one search, then per candidate read one profile lookup (no
 credits on OpenAlex) and one works list. All are cached.
@@ -50,11 +52,6 @@ DEFAULT_RECENT = 5
 DEFAULT_TOPICS = 5
 
 
-def _fold(text: str) -> str:
-    """Case, diacritics, and punctuation folded, for a substring test."""
-    return " ".join(name_tokens(text))
-
-
 def _brief(work: AuthorWork) -> dict[str, Any]:
     return {
         "title": work.title,
@@ -91,6 +88,9 @@ class PersonCandidate:
     works_total: int | None = None  # works OpenAlex counts for the profile
     recent_count: int | None = None  # works read from `since` on
     recent: list[dict[str, Any]] = field(default_factory=list)
+    # Per co-author name, the works read with an author of that name. Each row
+    # carries `match`: `weak` is an initial or a partial name (`J. Roe` for
+    # `John Roe`), which any namesake satisfies.
     shared_works: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
 
     @property
@@ -120,11 +120,27 @@ class PersonReport:
         return out
 
 
+def _has_run(tokens: Sequence[str], run: Sequence[str]) -> bool:
+    """Whether `run` appears in `tokens` as consecutive whole tokens."""
+    size = len(run)
+    return any(
+        tuple(tokens[start : start + size]) == tuple(run)
+        for start in range(len(tokens) - size + 1)
+    )
+
+
 def _institution_match(profile: AuthorProfile, hint: str | None) -> bool | None:
-    if hint is None or not _fold(hint):
+    """Whether a last known institution holds the hint's words, in order.
+
+    Whole words, with case, diacritics, and punctuation folded: `MIT` is not
+    found inside `Smith College`. `None` without a hint.
+    """
+    wanted = name_tokens(hint or "")
+    if not wanted:
         return None
-    folded = _fold(hint)
-    return any(folded in _fold(inst) for inst in profile.last_known_institutions)
+    return any(
+        _has_run(name_tokens(inst), wanted) for inst in profile.last_known_institutions
+    )
 
 
 def _recent(
@@ -140,16 +156,21 @@ def _recent(
 
 def _shared(
     works: Iterable[AuthorWork], own_id: str | None, coauthor: str
-) -> list[AuthorWork]:
-    """Works with an author other than the candidate whose names match `coauthor`."""
-    return [
-        work
-        for work in works
-        if any(
-            author.id != own_id and best_match(author.names, [coauthor])
+) -> list[tuple[AuthorWork, NameMatch]]:
+    """Works with an author other than the candidate whose names match
+    `coauthor`, each with the firmest match among those authors."""
+    shared: list[tuple[AuthorWork, NameMatch]] = []
+    for work in works:
+        matches = {
+            best_match(author.names, [coauthor])
             for author in work.authors
-        )
-    ]
+            if author.id != own_id
+        }
+        if "strong" in matches:
+            shared.append((work, "strong"))
+        elif "weak" in matches:
+            shared.append((work, "weak"))
+    return shared
 
 
 def _read_candidate(
@@ -178,7 +199,10 @@ def _read_candidate(
     newest, candidate.recent_count = _recent(works, since, recent)
     candidate.recent = [_brief(w) for w in newest]
     candidate.shared_works = {
-        name: [_brief(w) for w in _shared(works, candidate.id, name)]
+        name: [
+            {**_brief(work), "match": match}
+            for work, match in _shared(works, candidate.id, name)
+        ]
         for name in coauthors
     }
 
@@ -201,7 +225,8 @@ def find_person(
     first `max_candidates` (institution matches first, and none whose
     institutions miss the hint). `since` limits `recent` to works from that
     year on; `coauthors` lists, per name, the works read that the candidate
-    shares with someone of that name. A blank name makes no request.
+    shares with someone of that name, each with a `match` of `strong` or
+    `weak`. A blank name makes no request.
     """
     before = client.network_calls
     page = client.author_search_page(name, rows)
