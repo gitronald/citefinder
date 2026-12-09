@@ -212,6 +212,10 @@ def _guard(
     or `None` when there is nothing to parse: a not-applicable token, a
     gateway wrapper that cannot be decoded, or a value that is only a query
     or fragment.
+
+    A token counts as not applicable as typed or once cleaned (`none/`,
+    `n/a?x=1`), so it is never parsed as a handle. A value that cleans to
+    nothing (`/`, `#`) is not one, and is kept as typed.
     """
     if value is None:
         return None, None
@@ -221,7 +225,12 @@ def _guard(
     unwrapped = unwrap_defended(kept)
     if unwrapped is None:
         return kept, None
-    return kept, _clean(unwrapped, drop_query=drop_query) or None
+    text = _clean(unwrapped, drop_query=drop_query)
+    if not text:
+        return kept, None
+    if is_na(text):
+        return None, None
+    return kept, text
 
 
 def _url_in_text(text: str, host: re.Pattern[str]) -> str | None:

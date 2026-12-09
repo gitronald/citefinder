@@ -299,6 +299,35 @@ def test_not_applicable_becomes_none(
 
 
 @pytest.mark.parametrize("fn", ALL)
+@pytest.mark.parametrize("value", ["n/a/", "none/", "N/A /", "tbd//"])
+def test_not_applicable_with_a_trailing_slash_becomes_none(
+    fn: Callable[[str | None], str | None], value: str
+) -> None:
+    # Cleaned, each is a not-applicable token, not a handle called `none`.
+    assert fn(value) is None
+
+
+@pytest.mark.parametrize(
+    "fn",
+    [normalize_orcid, normalize_linkedin, normalize_bluesky, normalize_threads],
+)
+@pytest.mark.parametrize("value", ["none?x=1", "n/a#about"])
+def test_not_applicable_under_a_dropped_query_becomes_none(
+    fn: Callable[[str | None], str | None], value: str
+) -> None:
+    assert fn(value) is None
+
+
+@pytest.mark.parametrize("fn", ALL)
+@pytest.mark.parametrize("value", ["/", "#", "?x=1"])
+def test_a_value_that_cleans_to_nothing_is_returned_unchanged(
+    fn: Callable[[str | None], str | None], value: str
+) -> None:
+    # Not a not-applicable token, and nothing to parse: as typed.
+    assert fn(value) == value
+
+
+@pytest.mark.parametrize("fn", ALL)
 def test_canonical_values_are_fixed_points(
     fn: Callable[[str | None], str | None],
 ) -> None:
