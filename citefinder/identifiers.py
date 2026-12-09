@@ -70,8 +70,9 @@ _TWITTER_PREFIX_RE = re.compile(r"(?i)^(?:x|twitter)\s*[:\-]\s*")
 _TWITTER_HANDLE_RE = re.compile(r"^[A-Za-z0-9_]{1,15}$")
 # A Google Scholar profile is keyed by `?user=<id>`: 12 characters of the
 # URL-safe base64 alphabet.
-_SCHOLAR_USER_RE = re.compile(r"(?i)[?&]user=([A-Za-z0-9_-]{12})")
+_SCHOLAR_USER_RE = re.compile(r"(?i)[?&]user=([A-Za-z0-9_-]{12})(?![A-Za-z0-9_-])")
 _SCHEME_RE = re.compile(r"(?i)^https?://")
+_PORT_RE = re.compile(r"(?::[0-9]+)?")
 
 
 def _host_re(hosts: str) -> re.Pattern[str]:
@@ -186,31 +187,41 @@ def _clean(value: str, *, drop_query: bool = True) -> str:
     return cleaned.rstrip("/")
 
 
-def _other_site(value: str, host: re.Pattern[str]) -> bool:
-    """Whether `value` is a URL on some host other than `host`'s.
+def _after_host(value: str, host: re.Pattern[str]) -> str | None:
+    """The path after the host when `value` is a URL on `host`, else `None`.
 
-    Such a value is kept as typed rather than read as a handle.
+    Only the URL's own host counts (the text before its first `/`, a port
+    allowed), so a service's name inside another site's path is not read as
+    the service (`example.org/archive/linkedin.com/in/jane`).
     """
-    return "/" in value and not host.search(value)
+    authority, slash, path = _SCHEME_RE.sub("", value).partition("/")
+    match = host.search(authority)
+    if match is None or not _PORT_RE.fullmatch(authority, match.end()):
+        return None
+    return slash + path
 
 
-def _guard(value: str | None, *, drop_query: bool = True) -> tuple[bool, str | None]:
+def _guard(
+    value: str | None, *, drop_query: bool = True
+) -> tuple[str | None, str | None]:
     """The front half every normalizer shares.
 
-    Returns `(done, text)`. When `done`, `text` is the result as it stands:
-    `None` for a missing or not-applicable value, or the value as typed when
-    it holds a gateway wrapper that cannot be decoded. Otherwise `text` is
-    the cleaned string to parse.
+    Returns `(kept, text)`. `kept` is what to return when nothing can be
+    parsed: the value as typed (surrounding whitespace aside), or `None` for
+    a missing or not-applicable one. `text` is the cleaned string to parse,
+    or `None` when there is nothing to parse: a not-applicable token, a
+    gateway wrapper that cannot be decoded, or a value that is only a query
+    or fragment.
     """
     if value is None:
-        return True, None
-    unwrapped = unwrap_defended(value)
+        return None, None
+    kept = value.strip()
+    if is_na(kept):
+        return None, None
+    unwrapped = unwrap_defended(kept)
     if unwrapped is None:
-        return True, value.strip()
-    cleaned = _clean(unwrapped, drop_query=drop_query)
-    if is_na(cleaned):
-        return True, None
-    return False, cleaned
+        return kept, None
+    return kept, _clean(unwrapped, drop_query=drop_query) or None
 
 
 def _url_in_text(text: str, host: re.Pattern[str]) -> str | None:
@@ -220,7 +231,7 @@ def _url_in_text(text: str, host: re.Pattern[str]) -> str | None:
     """
     if " " not in text:
         return text
-    words = [word for word in text.split() if host.search(word)]
+    words = [word for word in text.split() if _after_host(word, host) is not None]
     return _clean(words[0]) if words else None
 
 
@@ -272,12 +283,12 @@ def normalize_orcid(value: str | None) -> str | None:
     is upper-cased. A value with no iD in it is returned unchanged. The check
     digit is not checked (`valid_orcid`).
     """
-    done, text = _guard(value)
-    if done or text is None:
-        return text
+    kept, text = _guard(value)
+    if text is None:
+        return kept
     match = _ORCID_RE.search(text)
     if not match:
-        return text
+        return kept
     return "https://orcid.org/" + "-".join(match.groups()).upper()
 
 
@@ -288,16 +299,22 @@ def normalize_scholar(value: str | None) -> str | None:
     """Canonical `https://scholar.google.com/citations?user=<id>`.
 
     A profile is addressed by its `user` parameter alone, so the rest of the
-    query (`&hl=en`) and a regional host are dropped. Only the URL form is
-    read: a bare 12-character word is returned unchanged, since any word that
-    long would pass for an id.
+    query (`&hl=en`) and a regional host are dropped. Only a URL on a Scholar
+    host is read: a bare 12-character word is returned unchanged, since any
+    word that long would pass for an id, and so is a `user` parameter that is
+    not exactly 12 characters.
     """
-    done, text = _guard(value, drop_query=False)
-    if done or text is None:
-        return text
-    if match := _SCHOLAR_USER_RE.search(text):
-        return f"https://scholar.google.com/citations?user={match.group(1)}"
-    return text
+    kept, text = _guard(value, drop_query=False)
+    if text is None:
+        return kept
+    for word in text.split():
+        authority = _SCHEME_RE.sub("", word).partition("/")[0]
+        host = authority.partition(":")[0].casefold()
+        if _host_kind(host) != "scholar":
+            continue
+        if match := _SCHOLAR_USER_RE.search(word):
+            return f"https://scholar.google.com/citations?user={match.group(1)}"
+    return kept
 
 
 def normalize_linkedin(value: str | None) -> str | None:
@@ -307,19 +324,20 @@ def normalize_linkedin(value: str | None) -> str | None:
     and an `@handle`. A LinkedIn URL that is not an `/in/` profile (a
     `/company/` page) is returned unchanged.
     """
-    done, text = _guard(value)
-    if done or text is None:
-        return text
+    kept, text = _guard(value)
+    if text is None:
+        return kept
     found = _url_in_text(text, _LINKEDIN_HOST_RE)
     if found is None:
-        return text
-    if host := _LINKEDIN_HOST_RE.search(found):
-        match = re.match(r"/in/([^/]+)", found[host.end() :], flags=re.IGNORECASE)
+        return kept
+    path = _after_host(found, _LINKEDIN_HOST_RE)
+    if path is not None:
+        match = re.match(r"/in/([^/]+)", path, flags=re.IGNORECASE)
         if not match:
-            return found
+            return kept
         return f"https://www.linkedin.com/in/{_pct_encode(match.group(1))}"
-    if _other_site(found, _LINKEDIN_HOST_RE):
-        return found
+    if "/" in found:
+        return kept
     return f"https://www.linkedin.com/in/{_pct_encode(found.lstrip('@'))}"
 
 
@@ -327,19 +345,25 @@ def normalize_bluesky(value: str | None) -> str | None:
     """Canonical `https://bsky.app/profile/<handle>`.
 
     A handle with no dot gains `.bsky.social`; a handle on a domain of its own
-    (`example.org`) is kept.
+    (`example.org`) is kept. A `bsky.app` URL that is not a `/profile/` page
+    is returned unchanged.
     """
-    done, text = _guard(value)
-    if done or text is None:
-        return text
+    kept, text = _guard(value)
+    if text is None:
+        return kept
     found = _url_in_text(text, _BLUESKY_HOST_RE)
     if found is None:
-        return text
-    if _other_site(found, _BLUESKY_HOST_RE):
-        return found
-    host = _BLUESKY_HOST_RE.search(found)
-    match = host and re.match(r"/profile/([^/]+)", found[host.end() :])
-    handle = match.group(1) if match else found.lstrip("@")
+        return kept
+    path = _after_host(found, _BLUESKY_HOST_RE)
+    if path is not None:
+        match = re.match(r"/profile/([^/]+)", path)
+        if not match:
+            return kept
+        handle = match.group(1)
+    elif "/" in found:
+        return kept
+    else:
+        handle = found.lstrip("@")
     if "." not in handle:
         handle += ".bsky.social"
     return f"https://bsky.app/profile/{_pct_encode(handle)}"
@@ -347,17 +371,22 @@ def normalize_bluesky(value: str | None) -> str | None:
 
 def normalize_threads(value: str | None) -> str | None:
     """Canonical `https://www.threads.com/@<handle>` (`threads.net` too)."""
-    done, text = _guard(value)
-    if done or text is None:
-        return text
+    kept, text = _guard(value)
+    if text is None:
+        return kept
     found = _url_in_text(text, _THREADS_HOST_RE)
     if found is None:
-        return text
-    if _other_site(found, _THREADS_HOST_RE):
-        return found
-    host = _THREADS_HOST_RE.search(found)
-    match = host and re.match(r"/@?([^/@]+)", found[host.end() :])
-    handle = match.group(1) if match else found.lstrip("@")
+        return kept
+    path = _after_host(found, _THREADS_HOST_RE)
+    if path is not None:
+        match = re.match(r"/@?([^/@]+)", path)
+        if not match:
+            return kept
+        handle = match.group(1)
+    elif "/" in found:
+        return kept
+    else:
+        handle = found.lstrip("@")
     return f"https://www.threads.com/@{_pct_encode(handle)}"
 
 
@@ -368,21 +397,23 @@ def normalize_twitter(value: str | None) -> str | None:
     value that names the service first (`X: @handle`). A value that is not a
     valid handle is returned unchanged.
     """
-    done, text = _guard(value)
-    if done or text is None:
-        return text
+    kept, text = _guard(value)
+    if text is None:
+        return kept
     text = _clean(_TWITTER_PREFIX_RE.sub("", text))
     if is_na(text):
         return None
-    host = _TWITTER_HOST_RE.search(text)
-    match = host and re.match(r"/@?([^/]+)", text[host.end() :])
-    if match:
+    path = _after_host(text, _TWITTER_HOST_RE)
+    if path is not None:
+        match = re.match(r"/@?([^/]+)", path)
+        if not match:
+            return kept
         return f"https://x.com/{_pct_encode(match.group(1))}"
-    if _other_site(text, _TWITTER_HOST_RE):
-        return text
+    if "/" in text:
+        return kept
     handle = text.lstrip("@")
     if not _TWITTER_HANDLE_RE.match(handle):
-        return text
+        return kept
     return f"https://x.com/{handle}"
 
 
@@ -394,13 +425,13 @@ def normalize_website(value: str | None) -> str | None:
     profile page can be addressed by one. A value with no dot before its first
     `/` is not a domain and is returned unchanged.
     """
-    done, text = _guard(value, drop_query=False)
-    if done or text is None:
-        return text
+    kept, text = _guard(value, drop_query=False)
+    if text is None:
+        return kept
     if _SCHEME_RE.match(text):
         return text
     if "." not in text.split("/")[0] or " " in text:
-        return text
+        return kept
     return f"https://{text}"
 
 
