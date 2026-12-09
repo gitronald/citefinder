@@ -73,6 +73,22 @@ _TWITTER_HANDLE_RE = re.compile(r"^[A-Za-z0-9_]{1,15}$")
 _SCHOLAR_USER_RE = re.compile(r"(?i)[?&]user=([A-Za-z0-9_-]{12})")
 _SCHEME_RE = re.compile(r"(?i)^https?://")
 
+
+def _host_re(hosts: str) -> re.Pattern[str]:
+    """A pattern for one of `hosts` (a regex alternation) as a whole host.
+
+    The host must start the value or follow a `/`, `.`, or `@`, and must end
+    there, so a subdomain matches (`uk.linkedin.com`) and a look-alike does
+    not (`notlinkedin.com`, `my-x.com`, `x.com.example.org`).
+    """
+    return re.compile(rf"(?i)(?<![a-z0-9-])(?:{hosts})(?![a-z0-9.-])")
+
+
+_LINKEDIN_HOST_RE = _host_re(r"linkedin\.com")
+_BLUESKY_HOST_RE = _host_re(r"bsky\.app")
+_THREADS_HOST_RE = _host_re(r"threads\.(?:com|net)")
+_TWITTER_HOST_RE = _host_re(r"(?:twitter|x)\.com")
+
 # A URL Defense v3 wrapper: the original URL between `__` and `__;`, then the
 # bytes the gateway swapped out of it (base64url) and its own signature.
 _DEFENDED_RE = re.compile(
@@ -156,23 +172,26 @@ def _pct_encode(segment: str) -> str:
 
 
 def _clean(value: str, *, drop_query: bool = True) -> str:
-    """Trim whitespace, drop the query (unless told not to), strip a trailing `/`.
+    """Trim whitespace, drop the query and fragment (unless told not to), strip
+    a trailing `/`.
 
     The query is tracking noise on a handle-shaped value (`?utm_source=`) but
-    can be the identity on a website (`.../people.html?id=62`).
+    can be the identity on a website (`.../people.html?id=62`). A fragment
+    (`#about`) goes the same way: it is never part of a handle, and a website
+    can be addressed by one.
     """
     cleaned = value.strip()
     if drop_query:
-        cleaned = cleaned.split("?")[0]
+        cleaned = re.split(r"[?#]", cleaned, maxsplit=1)[0]
     return cleaned.rstrip("/")
 
 
-def _other_site(value: str, host: str) -> bool:
-    """Whether `value` is a URL on some host other than `host`.
+def _other_site(value: str, host: re.Pattern[str]) -> bool:
+    """Whether `value` is a URL on some host other than `host`'s.
 
     Such a value is kept as typed rather than read as a handle.
     """
-    return "/" in value and host not in value.casefold()
+    return "/" in value and not host.search(value)
 
 
 def _guard(value: str | None, *, drop_query: bool = True) -> tuple[bool, str | None]:
@@ -194,14 +213,14 @@ def _guard(value: str | None, *, drop_query: bool = True) -> tuple[bool, str | N
     return False, cleaned
 
 
-def _url_in_text(text: str, marker: str) -> str | None:
-    """`text` itself when it is one word, else its first word holding `marker`.
+def _url_in_text(text: str, host: re.Pattern[str]) -> str | None:
+    """`text` itself when it is one word, else its first word on `host`.
 
-    Free text ("will send later") holds no word with `marker` and gives `None`.
+    Free text ("will send later") holds no word on `host` and gives `None`.
     """
     if " " not in text:
         return text
-    words = [word for word in text.split() if marker in word.casefold()]
+    words = [word for word in text.split() if host.search(word)]
     return _clean(words[0]) if words else None
 
 
@@ -291,15 +310,15 @@ def normalize_linkedin(value: str | None) -> str | None:
     done, text = _guard(value)
     if done or text is None:
         return text
-    found = _url_in_text(text, "linkedin.com")
+    found = _url_in_text(text, _LINKEDIN_HOST_RE)
     if found is None:
         return text
-    if "linkedin.com" in found.casefold():
-        match = re.search(r"linkedin\.com/in/([^/]+)", found, flags=re.IGNORECASE)
+    if host := _LINKEDIN_HOST_RE.search(found):
+        match = re.match(r"/in/([^/]+)", found[host.end() :], flags=re.IGNORECASE)
         if not match:
             return found
         return f"https://www.linkedin.com/in/{_pct_encode(match.group(1))}"
-    if _other_site(found, "linkedin.com"):
+    if _other_site(found, _LINKEDIN_HOST_RE):
         return found
     return f"https://www.linkedin.com/in/{_pct_encode(found.lstrip('@'))}"
 
@@ -313,12 +332,13 @@ def normalize_bluesky(value: str | None) -> str | None:
     done, text = _guard(value)
     if done or text is None:
         return text
-    found = _url_in_text(text, "bsky.app")
+    found = _url_in_text(text, _BLUESKY_HOST_RE)
     if found is None:
         return text
-    if _other_site(found, "bsky.app"):
+    if _other_site(found, _BLUESKY_HOST_RE):
         return found
-    match = re.search(r"bsky\.app/profile/([^/]+)", found, flags=re.IGNORECASE)
+    host = _BLUESKY_HOST_RE.search(found)
+    match = host and re.match(r"/profile/([^/]+)", found[host.end() :])
     handle = match.group(1) if match else found.lstrip("@")
     if "." not in handle:
         handle += ".bsky.social"
@@ -330,12 +350,13 @@ def normalize_threads(value: str | None) -> str | None:
     done, text = _guard(value)
     if done or text is None:
         return text
-    found = _url_in_text(text, "threads.")
+    found = _url_in_text(text, _THREADS_HOST_RE)
     if found is None:
         return text
-    if _other_site(found, "threads."):
+    if _other_site(found, _THREADS_HOST_RE):
         return found
-    match = re.search(r"threads\.(?:com|net)/@?([^/@]+)", found, flags=re.IGNORECASE)
+    host = _THREADS_HOST_RE.search(found)
+    match = host and re.match(r"/@?([^/@]+)", found[host.end() :])
     handle = match.group(1) if match else found.lstrip("@")
     return f"https://www.threads.com/@{_pct_encode(handle)}"
 
@@ -353,10 +374,11 @@ def normalize_twitter(value: str | None) -> str | None:
     text = _clean(_TWITTER_PREFIX_RE.sub("", text))
     if is_na(text):
         return None
-    match = re.search(r"(?:twitter|x)\.com/@?([^/]+)", text, flags=re.IGNORECASE)
+    host = _TWITTER_HOST_RE.search(text)
+    match = host and re.match(r"/@?([^/]+)", text[host.end() :])
     if match:
         return f"https://x.com/{_pct_encode(match.group(1))}"
-    if _other_site(text, "x.com"):
+    if _other_site(text, _TWITTER_HOST_RE):
         return text
     handle = text.lstrip("@")
     if not _TWITTER_HANDLE_RE.match(handle):

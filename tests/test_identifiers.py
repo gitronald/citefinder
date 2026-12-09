@@ -197,6 +197,67 @@ def test_normalize_twitter(raw: str, canonical: str) -> None:
     assert normalize_twitter(raw) == canonical
 
 
+@pytest.mark.parametrize(
+    ("kind", "value"),
+    [
+        # A host that only ends in the service's name is another site.
+        ("twitter", "https://www.dropbox.com/janedoe"),
+        ("twitter", "https://box.com/jane"),
+        ("twitter", "see https://dropbox.com/jane"),
+        ("twitter", "https://my-x.com/jane"),
+        ("twitter", "https://x.com.example.org/jane"),
+        ("threads", "https://mythreads.com/jane"),
+        ("bluesky", "https://notbsky.app/profile/jane"),
+        ("linkedin", "https://notlinkedin.com/in/jane"),
+    ],
+)
+def test_a_look_alike_host_is_kept_as_typed(kind: str, value: str) -> None:
+    assert normalize(kind, value) == value
+
+
+@pytest.mark.parametrize(
+    ("kind", "raw", "canonical"),
+    [
+        ("linkedin", "uk.linkedin.com/in/jane", "https://www.linkedin.com/in/jane"),
+        ("twitter", "https://mobile.twitter.com/jane", "https://x.com/jane"),
+        ("threads", "www.threads.net/@jane", "https://www.threads.com/@jane"),
+    ],
+)
+def test_a_subdomain_of_the_service_is_read(
+    kind: str, raw: str, canonical: str
+) -> None:
+    assert normalize(kind, raw) == canonical
+
+
+@pytest.mark.parametrize(
+    ("kind", "raw", "canonical"),
+    [
+        (
+            "linkedin",
+            "https://www.linkedin.com/in/jane-doe#about",
+            "https://www.linkedin.com/in/jane-doe",
+        ),
+        ("twitter", "https://x.com/jane#top", "https://x.com/jane"),
+        (
+            "bluesky",
+            "https://bsky.app/profile/jane.example.org#posts",
+            "https://bsky.app/profile/jane.example.org",
+        ),
+        ("threads", "https://www.threads.com/@jane#a", "https://www.threads.com/@jane"),
+        # A website can be addressed by its fragment, so it keeps one.
+        (
+            "website",
+            "https://example.org/#/people/jane",
+            "https://example.org/#/people/jane",
+        ),
+    ],
+)
+def test_a_fragment_is_dropped_from_a_handle(
+    kind: str, raw: str, canonical: str
+) -> None:
+    assert normalize(kind, raw) == canonical
+
+
 def test_normalize_twitter_with_only_a_prefix_is_none() -> None:
     assert normalize_twitter("X: n/a") is None
 
