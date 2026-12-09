@@ -58,13 +58,15 @@ def lookups(source: str) -> dict:
     """Each DOI lookup's value by request key; None is a cached 404."""
     found = {}
     # The shared file first, so the run's own rows replace it; within a file
-    # the last row for a key wins. `read_records` skips a torn line.
+    # the last row for a key wins. `read_records` skips a torn line, and a
+    # key that is not a string is no lookup.
     for path in (ROOT / f"{source}.jsonl", RUN / source / f"{source}.jsonl"):
         if not path.exists():
             continue
         for row in read_records(path):
-            if row["key"].startswith(PREFIX[source]):  # not a search page
-                found[row["key"].casefold()] = row["value"]
+            key = row["key"]
+            if isinstance(key, str) and key.startswith(PREFIX[source]):
+                found[key.casefold()] = row["value"]  # not a search page
     return found
 
 

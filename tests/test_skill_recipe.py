@@ -125,6 +125,8 @@ def test_given_name_recipe_runs_as_printed(tmp_path: Path, monkeypatch) -> None:
                     ],
                 ),
                 _cr("10.1000/unlinked", [{"given": "Edgar", "family": "Poe"}]),
+                # a damaged row: `JsonlCache` skips a key that is not a string
+                json.dumps({"key": [1], "value": 1, "ts": 0}),
                 _cr("10.1000/anon", [{"given": "Jane", "family": "Roe"}]),
                 # a record, then the 404 a later refresh cached under its key
                 _cr("10.1000/gone", [{"given": "Anne", "family": "Low"}]),
