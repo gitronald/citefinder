@@ -1,6 +1,4 @@
-# Claude Settings
-
-This file provides guidance to [Claude Code](claude.ai/code).
+# citefinder
 
 ## Package Structure
 
