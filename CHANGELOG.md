@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `citefinder --version` and `citefinder -V` print `citefinder <version>` on one plain line and exit, before any other option or command is read.
+
 ## [0.15.0] - 2026-12-09
 
 ### Added
