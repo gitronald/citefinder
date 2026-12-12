@@ -1,7 +1,7 @@
 ---
 id: 27
 slug: oa-locations
-status: active
+status: implemented
 branch: feature/027-oa-locations
 created: 2026-12-11T16:02:03-08:00
 concluded:
@@ -107,3 +107,4 @@ repository's landing page. The journal's location is closed and is left out.
   - PR: pending
 - **2026-12-11T16:04:10-08:00** — Built as planned: OALocation and oa_locations in citefinder/openalex.py, exported from the package, with tests on synthetic works written first and seen to fail on the missing import. One reading settled while building: a location with both URLs gives its PDF entry before its landing entry, and for locations other than the best one each entry is ranked on its own, so every PDF still comes before every landing page. Checks on the branch: ruff, pyrefly, and pytest (1,129 passed, 98.7 percent coverage).
 - **2026-12-11T16:04:15-08:00** — PR opened: https://github.com/gitronald/citefinder/pull/107
+- **2026-12-11T16:04:25-08:00** — Implemented: 2 commits ahead of `dev`.
