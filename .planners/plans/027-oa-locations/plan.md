@@ -1,8 +1,8 @@
 ---
 id: 27
 slug: oa-locations
-status: draft
-branch:
+status: active
+branch: feature/027-oa-locations
 created: 2026-12-11T16:02:03-08:00
 concluded:
 pr:
@@ -97,3 +97,11 @@ repository's landing page. The journal's location is closed and is left out.
 
 - Fetching a location. That is the caller's, with whatever client it uses.
 - A command for it. The helper is a library function until something needs one.
+
+## Log
+
+- **2026-12-11T16:02:30-08:00** — Activated.
+  - Branch: `feature/027-oa-locations`
+  - Base: `dev` at `2dc146c`
+  - Worktree: `.worktrees/027-oa-locations`
+  - PR: pending
