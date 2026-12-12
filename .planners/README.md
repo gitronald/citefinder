@@ -2,6 +2,7 @@
 
 | # | Plan | Status | Concluded | PR |
 |---|---|---|---|---|
+| 027 | [List a work's open-access locations from its OpenAlex record](plans/027-oa-locations/plan.md) | draft | — | — |
 | 026 | [Rethink where citefinder stores caches, reports, and build files](plans/026-data-storage-layout/plan.md) | draft | — | — |
 | 025 | [Fix the findings from the package review](plans/025-package-review-fixes/plan.md) | done | 2026-12-09 14:22 PT | [#104](https://github.com/gitronald/citefinder/pull/104) |
 | 024 | [Add identifier, person, and organization lookups](plans/024-person-and-organization-lookups/plan.md) | done | 2026-12-09 09:27 PT | [#103](https://github.com/gitronald/citefinder/pull/103) |

@@ -1,0 +1,99 @@
+---
+id: 27
+slug: oa-locations
+status: draft
+branch:
+created: 2026-12-11T16:02:03-08:00
+concluded:
+pr:
+---
+
+# List a work's open-access locations from its OpenAlex record
+
+## Plan
+
+### Problem
+
+`OpenAlexClient.lookup_doi` returns a work's `best_oa_location`, its `locations`,
+and `open_access.oa_url`, and nothing in citefinder reads them. A caller that
+wants an open copy of a work has to pick through the record itself: which
+location is best, whether a location has a PDF or only a landing page, which
+version it is, and which URLs repeat.
+
+This plan adds one helper that turns a looked-up work into an ordered list of
+places an open copy may be.
+
+### The helper
+
+In `citefinder/openalex.py`, exported from the package:
+
+```python
+@dataclass(frozen=True)
+class OALocation:
+    url: str
+    kind: Literal["pdf", "landing"]
+    version: str | None   # "publishedVersion" | "acceptedVersion" | "submittedVersion"
+    license: str | None
+    source: str | None    # the host or repository's display name
+
+def oa_locations(work: OpenAlexWork) -> list[OALocation]: ...
+```
+
+A synthetic work:
+
+```json
+{"doi": "https://doi.org/10.5555/example.1",
+ "best_oa_location": {"is_oa": true, "version": "acceptedVersion", "license": "cc-by",
+   "pdf_url": "https://repo.example.org/1.pdf",
+   "landing_page_url": "https://repo.example.org/1",
+   "source": {"display_name": "Example Repository"}},
+ "locations": [
+   {"is_oa": false, "version": "publishedVersion",
+    "landing_page_url": "https://doi.org/10.5555/example.1",
+    "source": {"display_name": "Journal of Examples"}},
+   {"is_oa": true, "version": "acceptedVersion", "license": "cc-by",
+    "pdf_url": "https://repo.example.org/1.pdf",
+    "landing_page_url": "https://repo.example.org/1",
+    "source": {"display_name": "Example Repository"}},
+   {"is_oa": true, "version": "submittedVersion",
+    "pdf_url": "https://preprints.example.org/1.pdf",
+    "source": null}],
+ "open_access": {"is_oa": true, "oa_url": "https://repo.example.org/1.pdf"}}
+```
+
+gives, in order: the repository's PDF, the preprint's PDF, then the
+repository's landing page. The journal's location is closed and is left out.
+
+### Decisions
+
+1. **Only open locations.** A location whose `is_oa` is not true is skipped. The
+   best location is taken as open whatever its flag, since OpenAlex names it as
+   the best open one.
+2. **Order.** The best location's URLs come first. After them, every PDF before
+   every landing page, and within each kind published before accepted before
+   submitted before a version that is missing or unknown. Locations that tie
+   keep the record's order.
+3. **`open_access.oa_url` is a fallback entry.** When no location carries it, it
+   is added last, as a `pdf` when its path ends in `.pdf` and a `landing`
+   otherwise, with no version, license, or source.
+4. **Duplicates are removed by URL**, keeping the first.
+5. **No network.** The helper reads a record already fetched. It does not check
+   that a URL answers, and it does not fetch anything.
+6. **A record with none of the three fields returns an empty list**, as does one
+   whose fields are null. Nothing raises on a missing key.
+7. **Other open-access indexes are out of scope.** Whether to add a second
+   source of locations is a later question, for when there is a measure of how
+   many works OpenAlex misses.
+
+### Order
+
+1. Tests in `tests/test_openalex.py`, on synthetic works: the example above, the
+   order rules, the fallback entry, duplicates, a closed work, and a record with
+   the fields missing or null.
+2. The dataclass and the helper, with their exports and a README line.
+3. A changelog entry under `[Unreleased]`.
+
+### Out of scope
+
+- Fetching a location. That is the caller's, with whatever client it uses.
+- A command for it. The helper is a library function until something needs one.
