@@ -33,10 +33,12 @@ from citefinder.config import resolve_cache_path
 from citefinder.fragments import FragmentReport, find_fragments
 from citefinder.loc import LocClient, marc_book, parse_marcxml
 from citefinder.openalex import (
+    OALocation,
     OpenAlexClient,
     datacite_note,
     datacite_registrar,
     is_arxiv_doi,
+    oa_locations,
     reconstruct_abstract,
 )
 from citefinder.openlibrary import OpenLibraryClient, normalize_isbn
@@ -90,6 +92,7 @@ __all__ = [
     "LayeredCache",
     "LocClient",
     "MergeStats",
+    "OALocation",
     "OpenAlexClient",
     "OpenLibraryClient",
     "OrcidCheck",
@@ -124,6 +127,7 @@ __all__ = [
     "parse_marcxml",
     "parse_entries",
     "read_records",
+    "oa_locations",
     "reconstruct_abstract",
     "render_bib",
     "resolve_cache_path",
