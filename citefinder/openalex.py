@@ -12,9 +12,10 @@ import os
 import re
 import time
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
-from urllib.parse import quote, urlencode
+from typing import Any, Literal, cast
+from urllib.parse import quote, urlencode, urlsplit
 
 from citefinder._base import (
     DEFAULT_BACKOFF_BASE,
@@ -33,6 +34,7 @@ from citefinder.models import (
     OpenAlexAuthorSearchPage,
     OpenAlexAuthorship,
     OpenAlexInstitution,
+    OpenAlexLocation,
     OpenAlexSearchPage,
     OpenAlexWork,
 )
@@ -88,6 +90,7 @@ __all__ = [
     "DEFAULT_MIN_INTERVAL",
     "MAX_PER_PAGE",
     "OPENALEX_BASE",
+    "OALocation",
     "OpenAlexClient",
     "author_path",
     "cached_author_ids",
@@ -95,6 +98,7 @@ __all__ = [
     "datacite_registrar",
     "is_arxiv_doi",
     "normalize_title_query",
+    "oa_locations",
     "reconstruct_abstract",
 ]
 
@@ -139,6 +143,87 @@ def reconstruct_abstract(work: OpenAlexWork) -> str | None:
     if not positions:
         return None
     return " ".join(word for _, word in positions)
+
+
+# Published before accepted before submitted; anything else sorts after them.
+_VERSION_RANK = {"publishedVersion": 0, "acceptedVersion": 1, "submittedVersion": 2}
+
+
+@dataclass(frozen=True)
+class OALocation:
+    """One place an open copy of a work may be, from its OpenAlex record."""
+
+    url: str
+    kind: Literal["pdf", "landing"]
+    version: str | None  # "publishedVersion" | "acceptedVersion" | "submittedVersion"
+    license: str | None
+    source: str | None  # the host or repository's display name
+
+
+def _location_entries(location: OpenAlexLocation) -> list[OALocation]:
+    """A location's PDF and landing-page entries, the PDF first."""
+    source = (location.get("source") or {}).get("display_name")
+    urls: list[tuple[Literal["pdf", "landing"], str | None]] = [
+        ("pdf", location.get("pdf_url")),
+        ("landing", location.get("landing_page_url")),
+    ]
+    return [
+        OALocation(
+            url=url,
+            kind=kind,
+            version=location.get("version"),
+            license=location.get("license"),
+            source=source,
+        )
+        for kind, url in urls
+        if url
+    ]
+
+
+def oa_locations(work: OpenAlexWork) -> list[OALocation]:
+    """The places an open copy of a looked-up work may be, best first.
+
+    Reads `best_oa_location`, the open entries of `locations`, and
+    `open_access.oa_url` from a record already fetched: no request is made,
+    and no URL is checked. The best location's URLs come first, then every PDF
+    before every landing page, and within each kind published before accepted
+    before submitted. `oa_url` is added last when no location carries it.
+    Duplicate URLs are dropped, and a record with none of the fields gives an
+    empty list.
+    """
+    found = _location_entries(work.get("best_oa_location") or {})
+    rest = [
+        entry
+        for location in work.get("locations") or []
+        if location.get("is_oa") is True
+        for entry in _location_entries(location)
+    ]
+    rest.sort(
+        key=lambda entry: (
+            entry.kind != "pdf",
+            _VERSION_RANK.get(entry.version or "", len(_VERSION_RANK)),
+        )
+    )
+    found.extend(rest)
+    oa_url = (work.get("open_access") or {}).get("oa_url")
+    if oa_url:
+        is_pdf = urlsplit(oa_url).path.lower().endswith(".pdf")
+        found.append(
+            OALocation(
+                url=oa_url,
+                kind="pdf" if is_pdf else "landing",
+                version=None,
+                license=None,
+                source=None,
+            )
+        )
+    seen: set[str] = set()
+    unique: list[OALocation] = []
+    for entry in found:
+        if entry.url not in seen:
+            seen.add(entry.url)
+            unique.append(entry)
+    return unique
 
 
 def normalize_title_query(title: str) -> str:

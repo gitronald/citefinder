@@ -2,7 +2,7 @@
 
 from dataclasses import asdict
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -10,8 +10,9 @@ import pytest
 from citefinder._base import _strip_mailto
 from citefinder.adapters import openalex_to_author_work
 from citefinder.cache import JsonlCache
-from citefinder.models import CacheRow, OpenAlexWork
+from citefinder.models import CacheRow, OpenAlexLocation, OpenAlexWork
 from citefinder.openalex import (
+    OALocation,
     OpenAlexClient,
     _trim_author_work,
     author_path,
@@ -20,6 +21,7 @@ from citefinder.openalex import (
     datacite_registrar,
     is_arxiv_doi,
     normalize_title_query,
+    oa_locations,
     reconstruct_abstract,
 )
 
@@ -605,3 +607,150 @@ def test_author_works_rejects_an_orcid_and_survives_a_404(
     session.get.return_value = mock_response(404)
     assert client.author_works_page(AUTHOR_ID) == {}
     assert client.author_works(AUTHOR_ID) == []
+
+
+# --- oa_locations -----------------------------------------------------------
+
+_REPO: OpenAlexLocation = {
+    "is_oa": True,
+    "version": "acceptedVersion",
+    "license": "cc-by",
+    "pdf_url": "https://repo.example.org/1.pdf",
+    "landing_page_url": "https://repo.example.org/1",
+    "source": {"display_name": "Example Repository"},
+}
+_CLOSED: OpenAlexLocation = {
+    "is_oa": False,
+    "version": "publishedVersion",
+    "landing_page_url": "https://doi.org/10.5555/example.1",
+}
+_PREPRINT: OpenAlexLocation = {
+    "is_oa": True,
+    "version": "submittedVersion",
+    "pdf_url": "https://preprints.example.org/1.pdf",
+    "source": None,
+}
+
+
+def _urls(locations: list[OALocation]) -> list[str]:
+    return [loc.url for loc in locations]
+
+
+def test_oa_locations_orders_best_then_pdfs_then_landing_pages() -> None:
+    work: OpenAlexWork = {
+        "best_oa_location": _REPO,
+        "locations": [_CLOSED, _REPO, _PREPRINT],
+        "open_access": {"is_oa": True, "oa_url": "https://repo.example.org/1.pdf"},
+    }
+    found = oa_locations(work)
+    assert found == [
+        OALocation(
+            url="https://repo.example.org/1.pdf",
+            kind="pdf",
+            version="acceptedVersion",
+            license="cc-by",
+            source="Example Repository",
+        ),
+        OALocation(
+            url="https://repo.example.org/1",
+            kind="landing",
+            version="acceptedVersion",
+            license="cc-by",
+            source="Example Repository",
+        ),
+        OALocation(
+            url="https://preprints.example.org/1.pdf",
+            kind="pdf",
+            version="submittedVersion",
+            license=None,
+            source=None,
+        ),
+    ]
+
+
+def test_oa_locations_ranks_pdfs_first_then_by_version() -> None:
+    def loc(n: int, version: str | None, *, pdf: bool) -> OpenAlexLocation:
+        url = f"https://host{n}.example.org/{n}"
+        made: OpenAlexLocation = {"is_oa": True, "version": version}
+        if pdf:
+            made["pdf_url"] = url + ".pdf"
+        else:
+            made["landing_page_url"] = url
+        return made
+
+    work: OpenAlexWork = {
+        "locations": [
+            loc(1, "submittedVersion", pdf=False),
+            loc(2, None, pdf=True),
+            loc(3, "acceptedVersion", pdf=True),
+            loc(4, "publishedVersion", pdf=False),
+            loc(5, "publishedVersion", pdf=True),
+            loc(6, "somethingNew", pdf=True),
+        ]
+    }
+    assert _urls(oa_locations(work)) == [
+        "https://host5.example.org/5.pdf",
+        "https://host3.example.org/3.pdf",
+        "https://host2.example.org/2.pdf",
+        "https://host6.example.org/6.pdf",
+        "https://host4.example.org/4",
+        "https://host1.example.org/1",
+    ]
+
+
+def test_oa_locations_takes_the_best_location_whatever_its_flag() -> None:
+    best: OpenAlexLocation = {"pdf_url": "https://best.example.org/a.pdf"}
+    assert _urls(oa_locations({"best_oa_location": best})) == [
+        "https://best.example.org/a.pdf"
+    ]
+
+
+def test_oa_locations_skips_closed_locations() -> None:
+    assert oa_locations({"locations": [_CLOSED]}) == []
+
+
+@pytest.mark.parametrize(
+    ("oa_url", "kind"),
+    [
+        ("https://other.example.org/files/2.PDF", "pdf"),
+        ("https://other.example.org/view/2?format=pdf", "landing"),
+    ],
+)
+def test_oa_locations_adds_oa_url_last_when_no_location_has_it(
+    oa_url: str, kind: Literal["pdf", "landing"]
+) -> None:
+    work: OpenAlexWork = {
+        "locations": [_PREPRINT],
+        "open_access": {"is_oa": True, "oa_url": oa_url},
+    }
+    found = oa_locations(work)
+    assert _urls(found) == ["https://preprints.example.org/1.pdf", oa_url]
+    assert found[-1] == OALocation(
+        url=oa_url, kind=kind, version=None, license=None, source=None
+    )
+
+
+def test_oa_locations_removes_duplicate_urls() -> None:
+    same: OpenAlexLocation = {
+        "is_oa": True,
+        "pdf_url": "https://dup.example.org/x.pdf",
+        "landing_page_url": "https://dup.example.org/x.pdf",
+    }
+    work: OpenAlexWork = {"locations": [same, same]}
+    found = oa_locations(work)
+    assert _urls(found) == ["https://dup.example.org/x.pdf"]
+    assert found[0].kind == "pdf"
+
+
+@pytest.mark.parametrize(
+    "work",
+    [
+        {},
+        {"best_oa_location": None, "locations": [], "open_access": {}},
+        {"locations": None, "open_access": None},
+        {"open_access": {"is_oa": False, "oa_url": None}},
+        {"locations": [{"is_oa": True, "pdf_url": None, "landing_page_url": ""}]},
+    ],
+)
+def test_oa_locations_is_empty_without_usable_fields(work: OpenAlexWork) -> None:
+    assert oa_locations(work) == []
