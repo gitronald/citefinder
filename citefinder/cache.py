@@ -3,6 +3,9 @@
 Each cache entry is appended to a JSONL log on disk; on load, the log is
 replayed into a dict so the latest value for each key wins. This gives an
 audit trail of every lookup without needing a database.
+
+`LayeredCache` adds read-only fallbacks behind one writable cache. The merge,
+inventory, and atomic-write functions keep the files up.
 """
 
 from __future__ import annotations

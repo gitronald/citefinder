@@ -9,11 +9,13 @@ deliberately incomplete:
 - A key whose value was sometimes JSON `null` is typed `X | None`.
 - As a guideline, keys on fewer than about 5% of surveyed records are left
   out unless a consumer reads them; a few rarer ones are declared.
-- Add a key when a consumer starts reading it, or a nested class when a
-  consumer reaches inside a dict-valued field.
+- Add a key when a consumer starts reading it, when drift shows it on most
+  records, or a nested class when a consumer reaches inside a dict-valued
+  field.
 
 `undeclared_keys` and `cache_drift` report what real records carry that the
-model does not.
+model does not; `citefinder drift <cache.jsonl>` prints the report for a cache
+file.
 """
 
 from __future__ import annotations
