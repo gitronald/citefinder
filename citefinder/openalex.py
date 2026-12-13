@@ -217,7 +217,9 @@ def _trim_author_work(work: OpenAlexWork) -> OpenAlexWork:
 
     Each author keeps an ID, the profile name, the byline, and institution
     names; the venue and the topic's field keep their names. An untrimmed
-    work is about 8 KB, nearly all of it affiliation strings.
+    work is about 8 KB, nearly all of it affiliation strings. The trim happens
+    before caching because the shared cache is replayed into memory on every
+    CLI call.
     """
     raw: dict[str, Any] = dict(work)
     kept = ("id", "doi", "display_name", "publication_year", "type")

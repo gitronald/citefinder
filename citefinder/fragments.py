@@ -11,6 +11,12 @@ rewrites a name, and a name match alone never makes a fragment.
 
 `name_tokens`, `match_names`, and `assess` are pure; `find_fragments` drives
 them against an `OpenAlexClient`.
+
+The thresholds (the search and candidate caps, the shared co-author count and
+share, the share of works that makes a field the anchor's) are constants below,
+each measured on real anchors. Change one with a measurement, not by feel. An
+author search costs ten times a works list, so the search cap bounds the
+cost of a run.
 """
 
 from __future__ import annotations

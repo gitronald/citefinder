@@ -7,6 +7,12 @@ copied one.
 
 `build_bib` reads cached lookups only, never the network, so the same DOI
 list, caches, and corrections give the same bib and provenance.
+
+A rule that can be wrong must return `Label.INFERRED` with a `reason` and the
+record's own value in `raw`, never a `COPIED` or `NORMALIZED` field. A new or
+changed rule updates `docs/build-bib.md` (the field table and the measured
+rates) with a measurement; that file links the script that measures the
+OpenAlex name split.
 """
 
 from __future__ import annotations
