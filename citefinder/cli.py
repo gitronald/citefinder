@@ -17,6 +17,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
+from importlib import metadata
 from pathlib import Path
 from typing import Any, Literal, NoReturn
 
@@ -622,6 +623,34 @@ def _emit_or_exit(result: object | None, label: str) -> None:
 
 
 # --- top-level (OpenAlex) ---------------------------------------------------
+
+
+def _version() -> str:
+    try:
+        return metadata.version("citefinder")
+    except metadata.PackageNotFoundError:
+        return "0+unknown"
+
+
+def _version_callback(value: bool) -> None:
+    """Print `citefinder X.Y.Z` on one plain line and exit."""
+    if value:
+        typer.echo(f"citefinder {_version()}")
+        raise typer.Exit()
+
+
+@app.callback()
+def _root(
+    version: bool = typer.Option(
+        False,
+        "--version",
+        "-V",
+        callback=_version_callback,
+        is_eager=True,
+        help="Show the installed citefinder version and exit.",
+    ),
+) -> None:
+    pass
 
 
 @app.command()

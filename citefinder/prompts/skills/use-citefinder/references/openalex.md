@@ -46,6 +46,15 @@ from citefinder import reconstruct_abstract
 abstract = reconstruct_abstract(work)  # returns plain string or None
 ```
 
+To find an open copy of a work, `oa_locations` reads `best_oa_location`, the open `locations`, and `open_access.oa_url` from the record you already have. It makes no request and checks no URL, so a link can still be dead:
+
+```python
+from citefinder import oa_locations
+
+for loc in oa_locations(work):  # best first, then PDFs, then landing pages
+    print(loc.kind, loc.version, loc.license, loc.source, loc.url)
+```
+
 ## OpenAlex API key (optional, for higher rate limits)
 
 `OpenAlexClient` reads the API key in this order: explicit `api_key=...` arg → `OPENALEX_API_KEY` env var → (CLI only) project-local `.env` → (CLI only) `~/.config/citefinder/config.toml`. The key is sent as `Authorization: Bearer ...`, never in the URL or cache key.
