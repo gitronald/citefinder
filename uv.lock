@@ -190,7 +190,7 @@ wheels = [
 
 [[package]]
 name = "citefinder"
-version = "0.16.0"
+version = "0.16.1a0"
 source = { editable = "." }
 dependencies = [
     { name = "bibtexparser" },
