@@ -139,7 +139,13 @@ so it doesn't land in cache keys, logs, or referer headers.
 
 ```bash
 uv add citefinder
+uv run citefinder install --local     # the Claude Code skill stub, vendored in this repo's .claude/
 ```
+
+Commands in this README are written `uv run citefinder ...`, for citefinder as a
+dependency of the current repo. To install it once for every repo instead, use
+`uv tool install citefinder`, then `citefinder install` (stub into `~/.claude/`)
+and plain `citefinder ...` commands.
 
 Or for development:
 
@@ -509,80 +515,80 @@ new_bib = table_to_bib(df)  # back to .bib, null cells skipped
 ## CLI usage
 
 ```bash
-citefinder --version                                     # installed version (also -V)
+uv run citefinder --version                                     # installed version (also -V)
 
 # OpenAlex (default)
-citefinder doi 10.48550/arXiv.2410.21554 --mailto you@example.com
-citefinder search "Backstabber's Knife Collection" --rows 3
+uv run citefinder doi 10.48550/arXiv.2410.21554 --mailto you@example.com
+uv run citefinder search "Backstabber's Knife Collection" --rows 3
 
 # OpenAlex author profiles
-citefinder author A5012345678                            # summary fields, by author ID (bare or URL)
-citefinder author 0000-0002-1825-0097                    # ...or by ORCID
-citefinder author A5012345678 --raw                      # the whole OpenAlex record
-citefinder authors-from-cache data/citefinder/paper/openalex/openalex.jsonl  # every author on a run's works, as TSV
-citefinder authors-from-cache data/citefinder/paper/openalex/openalex.jsonl --same-names  # pairs of IDs whose names match in full
-citefinder author-fragments A5012345678                  # other profiles that may be this author, each assessed
-citefinder author-fragments A5012345678 --all            # ...listing the `different` and `unchecked` ones too
-citefinder author-fragments A5012345678 --refresh        # ...refetching what the cache holds
+uv run citefinder author A5012345678                            # summary fields, by author ID (bare or URL)
+uv run citefinder author 0000-0002-1825-0097                    # ...or by ORCID
+uv run citefinder author A5012345678 --raw                      # the whole OpenAlex record
+uv run citefinder authors-from-cache data/citefinder/paper/openalex/openalex.jsonl  # every author on a run's works, as TSV
+uv run citefinder authors-from-cache data/citefinder/paper/openalex/openalex.jsonl --same-names  # pairs of IDs whose names match in full
+uv run citefinder author-fragments A5012345678                  # other profiles that may be this author, each assessed
+uv run citefinder author-fragments A5012345678 --all            # ...listing the `different` and `unchecked` ones too
+uv run citefinder author-fragments A5012345678 --refresh        # ...refetching what the cache holds
 
 # People and organizations
-citefinder orcid 0000-0002-1825-0097 --name "Josiah Carberry"   # iD, record, and name check
-citefinder orcid 0000-0002-1825-0097 --offline           # check digit only, no request
-citefinder person "Jane Doe"                             # OpenAlex profiles under the name
-citefinder person "Jane Doe" --institution "Example University" --since 2022 --coauthor-of "John Roe"
-citefinder ror "Stanford University"                     # ROR affiliation matching
-citefinder ror "Dept. of Physics, Stanford University, Stanford, CA"   # ...a whole affiliation line
-citefinder wikidata "Stanford University"                # Wikidata items with website, country, ROR id
+uv run citefinder orcid 0000-0002-1825-0097 --name "Josiah Carberry"   # iD, record, and name check
+uv run citefinder orcid 0000-0002-1825-0097 --offline           # check digit only, no request
+uv run citefinder person "Jane Doe"                             # OpenAlex profiles under the name
+uv run citefinder person "Jane Doe" --institution "Example University" --since 2022 --coauthor-of "John Roe"
+uv run citefinder ror "Stanford University"                     # ROR affiliation matching
+uv run citefinder ror "Dept. of Physics, Stanford University, Stanford, CA"   # ...a whole affiliation line
+uv run citefinder wikidata "Stanford University"                # Wikidata items with website, country, ROR id
 
 # Crossref
-citefinder crossref doi 10.1126/science.aap9559 --mailto you@example.com
-citefinder crossref search "Wolfowicz hate speech meta-analysis" --rows 3
-citefinder crossref chapter 10.1017/9781108890960 5
+uv run citefinder crossref doi 10.1126/science.aap9559 --mailto you@example.com
+uv run citefinder crossref search "Wolfowicz hate speech meta-analysis" --rows 3
+uv run citefinder crossref chapter 10.1017/9781108890960 5
 
 # .bib verification
-citefinder verify refs.bib                               # full pipeline (defaults to OpenAlex)
-citefinder verify refs.bib --source crossref             # ...or against Crossref
-citefinder verify refs.bib --out path/to/output/dir/     # custom output directory
-citefinder verify refs.bib --no-fallback                 # skip the shared cache; read only this run's
-citefinder verify refs.bib --books                       # + check @book/@inbook/@incollection by ISBN
+uv run citefinder verify refs.bib                               # full pipeline (defaults to OpenAlex)
+uv run citefinder verify refs.bib --source crossref             # ...or against Crossref
+uv run citefinder verify refs.bib --out path/to/output/dir/     # custom output directory
+uv run citefinder verify refs.bib --no-fallback                 # skip the shared cache; read only this run's
+uv run citefinder verify refs.bib --books                       # + check @book/@inbook/@incollection by ISBN
 
 # .bib from cached records (no network; see docs/build-bib.md)
-citefinder build-bib paper/refs.bib                      # DOIs from <cache-dir>/paper/dois.txt
-citefinder build-bib paper/refs.bib --strict             # fail, writing nothing, on any guessed field
-citefinder build-bib paper/refs.bib --dois dois.txt --overrides fixes.toml
+uv run citefinder build-bib paper/refs.bib                      # DOIs from <cache-dir>/paper/dois.txt
+uv run citefinder build-bib paper/refs.bib --strict             # fail, writing nothing, on any guessed field
+uv run citefinder build-bib paper/refs.bib --dois dois.txt --overrides fixes.toml
 
 # Books by ISBN: Open Library, then the Library of Congress
-citefinder isbn 978-0-374-61932-9                        # merged record, each field with its source
-citefinder isbn 9780374619329 --no-loc                   # stop at Open Library
+uv run citefinder isbn 978-0-374-61932-9                        # merged record, each field with its source
+uv run citefinder isbn 9780374619329 --no-loc                   # stop at Open Library
 
 # .bib ↔ table
-citefinder bib-to-table refs.bib                            # wide polars table to terminal
-citefinder bib-to-table refs.bib --csv > refs.csv           # ...or CSV to stdout
-citefinder bib-to-table refs.bib --fields title,year,doi    # subset of columns
-citefinder table-to-bib refs.csv                            # CSV back to .bib on stdout
-citefinder table-to-bib refs.csv --out refs.regen.bib       # ...or to a file
+uv run citefinder bib-to-table refs.bib                            # wide polars table to terminal
+uv run citefinder bib-to-table refs.bib --csv > refs.csv           # ...or CSV to stdout
+uv run citefinder bib-to-table refs.bib --fields title,year,doi    # subset of columns
+uv run citefinder table-to-bib refs.csv                            # CSV back to .bib on stdout
+uv run citefinder table-to-bib refs.csv --out refs.regen.bib       # ...or to a file
 
 # Rate limits (see "Rate limits and retries" above)
-citefinder ratelimit                                        # quota the last request saw; asks only if none
-citefinder ratelimit --refresh                              # take a reading now (zero credits on OpenAlex)
-citefinder ratelimit --source crossref                      # ...for Crossref instead
+uv run citefinder ratelimit                                        # quota the last request saw; asks only if none
+uv run citefinder ratelimit --refresh                              # take a reading now (zero credits on OpenAlex)
+uv run citefinder ratelimit --source crossref                      # ...for Crossref instead
 
 # Configuration (see "Configuration" above)
-citefinder config                                           # resolved settings, their sources, and cache paths
-citefinder drift data/citefinder/paper/openalex/openalex.jsonl  # keys the cached records carry that citefinder.models lacks
+uv run citefinder config                                           # resolved settings, their sources, and cache paths
+uv run citefinder drift data/citefinder/paper/openalex/openalex.jsonl  # keys the cached records carry that citefinder.models lacks
 
 # Cache maintenance (see "Cache maintenance" below)
-citefinder cache stats                                      # what every cache under cache_dir holds
-citefinder cache merge                                      # dry run: consolidate into <cache-dir>/<source>.jsonl
-citefinder cache merge --write                              # ...and apply it
-citefinder cache compact data/citefinder/openalex.jsonl     # dedupe one file to a line per key
+uv run citefinder cache stats                                      # what every cache under cache_dir holds
+uv run citefinder cache merge                                      # dry run: consolidate into <cache-dir>/<source>.jsonl
+uv run citefinder cache merge --write                              # ...and apply it
+uv run citefinder cache compact data/citefinder/openalex.jsonl     # dedupe one file to a line per key
 
 # Claude Code skill (see "Claude Code skill" below)
-citefinder skill                                            # print the skill body
-citefinder doc --list                                       # reference docs the body loads
-citefinder install                                          # stub into ~/.claude/
-citefinder install --local                                  # ...or the current repo
-citefinder install --check                                  # status table; exits 1 unless ok
+uv run citefinder skill                                            # print the skill body
+uv run citefinder doc --list                                       # reference docs the body loads
+uv run citefinder install                                          # stub into ~/.claude/
+uv run citefinder install --local                                  # ...or the current repo
+uv run citefinder install --check                                  # status table; exits 1 unless ok
 ```
 
 `verify` walks each entry: if a `doi` field is present it resolves the DOI; otherwise it searches: Crossref by author + title + year, OpenAlex (the default source) by title alone, with the author and year checked against each hit. Each result is checked against four signals (title, year, first-author surname, container) and bucketed by status. Output goes to `<cache_dir>/<bib-dir>[-<bib-stem>]/<source>/`: a `<source>.jsonl` cache and a structured `results.json`. There is no default cache directory for a bib file, so set one (see [Configuration](#configuration)) or pass `--out`. `<bib-dir>` is the name of the directory holding the `.bib`, and the `-<bib-stem>` suffix is added for any file not named `refs.bib`, so `paper/refs.bib` lands in `paper/` and `paper/extra.bib` in `paper-extra/`. Two bib files can still resolve to one folder under one root (`a/paper/refs.bib` and `b/paper/refs.bib`), and nothing detects it: they would share one `results.json`, DOI list, overrides, and provenance. Give each its own `--cache-dir`, or `--out` for a `verify` report alone. Re-running is cheap — every cache hit is served from disk.
@@ -670,27 +676,30 @@ the [Agent Skills specification](https://agentskills.io/specification): a
 instructions are printed on demand:
 
 ```bash
-citefinder skill                              # the full skill body, from the installed package
-citefinder skill use-citefinder               # ...the same, by name
-citefinder skill --list                       # the skill bodies this package ships
-citefinder doc --list                         # reference docs the body loads mid-step
-citefinder doc use-citefinder/given-names     # ...printed the same way
+uv run citefinder skill                              # the full skill body, from the installed package
+uv run citefinder skill use-citefinder               # ...the same, by name
+uv run citefinder skill --list                       # the skill bodies this package ships
+uv run citefinder doc --list                         # reference docs the body loads mid-step
+uv run citefinder doc use-citefinder/given-names     # ...printed the same way
 ```
 
 The packaging, stub rendering, and drift check come from
 [pkgskills](https://pypi.org/project/pkgskills/); `citefinder/host.py` declares
 what citefinder ships.
 
-`citefinder install` materializes only a ~1.7 KB **stub** into a `.claude/`
+`uv run citefinder install --local` materializes only a ~1.7 KB **stub** into a `.claude/`
 tree — the skill's frontmatter (the `description` triggers Claude Code matches
-on, which have to be readable off disk) plus a pointer to `citefinder skill use-citefinder`:
+on, which have to be readable off disk) plus a pointer to `uv run citefinder skill use-citefinder`:
 
 ```bash
-citefinder install                  # ~/.claude/ — serves every repo
-citefinder install --local          # <repo>/.claude/ — vendored per repo
-citefinder install --check          # one status row per stub (exits 1 unless ok)
-citefinder install --force          # overwrite a file citefinder didn't generate
+uv run citefinder install --local          # <repo>/.claude/ — vendored per repo
+uv run citefinder install --check --local  # one status row per stub (exits 1 unless ok)
+uv run citefinder install --force --local  # overwrite a file citefinder didn't generate
 ```
+
+To serve every repo from one install instead, run `uv tool install citefinder`
+and then `citefinder install`, which writes the stub into `~/.claude/`; `--check`
+and `--force` work the same there, without `--local`.
 
 Because the body is fetched rather than copied, the instructions an agent reads
 always come from the version of citefinder that is actually installed: with no
@@ -717,12 +726,11 @@ and exits non-zero unless every row is `ok`:
 
 ```bash
 uv add -U citefinder          # or: uv tool upgrade citefinder
-citefinder install --check
-citefinder install            # re-materialize if it reports drift
+uv run citefinder install --check --local
+uv run citefinder install --local    # re-materialize if it reports drift
 ```
 
-Add `--local` to both commands when the stub is vendored in a repo. A file at
-the target path that citefinder did not generate (no stamp) is never
+A file at the target path that citefinder did not generate (no stamp) is never
 overwritten without `--force`, so a hand-authored skill of the same name is
 safe. For a stub an older release wrote, `install --force` replaces one
 reported as `foreign` and a plain `install` refreshes one reported as
@@ -759,12 +767,12 @@ lookup and no `verify` run consolidates as a side effect — so a misdirected ro
 is never laundered into the shared cache by routine use.
 
 ```bash
-citefinder cache stats                                   # inventory every cache under cache_dir
-citefinder cache merge                                   # dry run
-citefinder cache merge --write                           # rewrite <cache-dir>/<source>.jsonl
-citefinder cache merge --write --keep-records            # ...never letting a 404 replace a record
-citefinder cache merge --extra ~/backup/openalex.jsonl   # fold in a file from elsewhere
-citefinder cache compact data/citefinder/openalex.jsonl  # dedupe one file, in place
+uv run citefinder cache stats                                   # inventory every cache under cache_dir
+uv run citefinder cache merge                                   # dry run
+uv run citefinder cache merge --write                           # rewrite <cache-dir>/<source>.jsonl
+uv run citefinder cache merge --write --keep-records            # ...never letting a 404 replace a record
+uv run citefinder cache merge --extra ~/backup/openalex.jsonl   # fold in a file from elsewhere
+uv run citefinder cache compact data/citefinder/openalex.jsonl  # dedupe one file, in place
 ```
 
 How a merge decides:

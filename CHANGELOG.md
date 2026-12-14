@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Docs: README and the skill-packaging rule lead with the per-repo setup (`uv add citefinder`, `uv run citefinder install --local`); the global install is an aside
+
 ## [0.16.0] - 2026-12-14
 
 ### Added
