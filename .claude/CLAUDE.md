@@ -71,7 +71,7 @@ in `config.py`).
 The CLI reads a project config (`citefinder.toml` or `[tool.citefinder]`) and a
 user config; precedence and keys are in the README's
 [Configuration](../README.md#configuration) section, kept there, not here.
-`citefinder config` prints resolved values with their sources.
+`uv run citefinder config` prints resolved values with their sources.
 
 - Config files are CLI-only: `_load_configs` in `cli.py` populates the env
   names at CLI import. The library never loads a config file; callers pass
