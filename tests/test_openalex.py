@@ -754,3 +754,16 @@ def test_oa_locations_removes_duplicate_urls() -> None:
 )
 def test_oa_locations_is_empty_without_usable_fields(work: OpenAlexWork) -> None:
     assert oa_locations(work) == []
+
+
+def test_oa_locations_reads_a_malformed_oa_url_without_raising() -> None:
+    work: OpenAlexWork = {"open_access": {"is_oa": True, "oa_url": "http://[bad/x.pdf"}}
+    assert oa_locations(work) == [
+        OALocation(
+            url="http://[bad/x.pdf",
+            kind="landing",
+            version=None,
+            license=None,
+            source=None,
+        )
+    ]

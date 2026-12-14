@@ -180,6 +180,15 @@ def _location_entries(location: OpenAlexLocation) -> list[OALocation]:
     ]
 
 
+def _is_pdf_path(url: str) -> bool:
+    """Whether a URL's path ends in `.pdf`; a URL that does not parse is not."""
+    try:
+        path = urlsplit(url).path
+    except ValueError:
+        return False
+    return path.lower().endswith(".pdf")
+
+
 def oa_locations(work: OpenAlexWork) -> list[OALocation]:
     """The places an open copy of a looked-up work may be, best first.
 
@@ -207,11 +216,10 @@ def oa_locations(work: OpenAlexWork) -> list[OALocation]:
     found.extend(rest)
     oa_url = (work.get("open_access") or {}).get("oa_url")
     if oa_url:
-        is_pdf = urlsplit(oa_url).path.lower().endswith(".pdf")
         found.append(
             OALocation(
                 url=oa_url,
-                kind="pdf" if is_pdf else "landing",
+                kind="pdf" if _is_pdf_path(oa_url) else "landing",
                 version=None,
                 license=None,
                 source=None,
