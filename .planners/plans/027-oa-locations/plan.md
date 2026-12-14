@@ -1,11 +1,11 @@
 ---
 id: 27
 slug: oa-locations
-status: active
+status: done
 branch: feature/027-oa-locations
 created: 2026-12-11T16:02:03-08:00
-concluded:
-pr:
+concluded: 2026-12-14T13:34:59-08:00
+pr: https://github.com/gitronald/citefinder/pull/107
 ---
 
 # List a work's open-access locations from its OpenAlex record
@@ -105,3 +105,23 @@ repository's landing page. The journal's location is closed and is left out.
   - Base: `dev` at `2dc146c`
   - Worktree: `.worktrees/027-oa-locations`
   - PR: pending
+- **2026-12-11T16:04:10-08:00** — Built as planned: OALocation and oa_locations in citefinder/openalex.py, exported from the package, with tests on synthetic works written first and seen to fail on the missing import. One reading settled while building: a location with both URLs gives its PDF entry before its landing entry, and for locations other than the best one each entry is ranked on its own, so every PDF still comes before every landing page. Checks on the branch: ruff, pyrefly, and pytest (1,129 passed, 98.7 percent coverage).
+- **2026-12-11T16:04:15-08:00** — PR opened: https://github.com/gitronald/citefinder/pull/107
+- **2026-12-11T16:04:25-08:00** — Implemented: 2 commits ahead of `dev`.
+- **2026-12-14T13:35:27-08:00** — Close review gate run at medium (correctness, plus reuse and simplification); dev merged into the branch once, and the checks passed at 64626eb: ruff, ruff format --check, pyrefly, and pytest (1,130 passed, 98.72 percent coverage).
+  - Review follow-up: raised three. A malformed oa_url made urlsplit raise ValueError out of oa_locations; fixed in 273d2e8, where a URL that does not parse is classified landing, with a regression test. OALocation and oa_locations sat out of order in the two __all__ lists; sorted in 1142892. Conscious no-ops: a None entry inside locations and a non-dict source (both outside the typed record shape), extensionless PDF URLs classed landing (the plan's own rule for oa_url), and a style-only rewrite of the dedup loop.
+
+## Retrospective
+
+- Built as specified in one commit; the seven decisions held without change. The one
+  reading settled while building (a location's PDF entry before its landing entry,
+  each ranked on its own) fit the spec's "every PDF before every landing page".
+- "Nothing raises" was written about missing keys, and the tests covered only those.
+  The review found a present but malformed value (an `oa_url` that `urlsplit` rejects)
+  that still raised. A pure reader over outside data should be tested with bad
+  values as well as absent ones.
+- The `oa_url` rule classes a PDF by its path suffix, so an extensionless PDF URL
+  (arXiv's `/pdf/<id>`) comes out `landing`. That is the plan's rule, kept; a caller
+  that fetches the URL learns the real type.
+- A sorted-`__all__` lint (ruff's RUF022) would have caught both ordering nits before
+  review.

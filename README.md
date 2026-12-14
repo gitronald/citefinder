@@ -158,6 +158,7 @@ from citefinder import (
     OpenAlexClient,
     datacite_registrar,
     is_arxiv_doi,
+    oa_locations,
     openalex_to_author,
     reconstruct_abstract,
 )
@@ -181,6 +182,12 @@ hits = openalex.search("fact-checking large language models", rows=3)
 
 # OpenAlex stores abstracts as an inverted index — reconstruct to plain text
 abstract = reconstruct_abstract(work) if work else None
+
+# Where an open copy may be, best first: the best location's PDF and landing
+# page, then other open PDFs, then landing pages. Reads the record only; no
+# request is made and no URL is checked.
+for location in oa_locations(work) if work else []:
+    print(location.kind, location.version, location.url)
 
 # Helpers for routing logic: DataCite DOIs are never in Crossref
 assert is_arxiv_doi("10.48550/arXiv.2410.21554")
