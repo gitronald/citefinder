@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   that `OpenAlexClient.lookup_doi` already returns. The best location comes
   first, then PDFs before landing pages and published before accepted before
   submitted, with duplicate URLs dropped. It makes no request.
-- `citefinder --version` and `citefinder -V` print `citefinder <version>` on one plain line and exit, before any other option or command is read.
+- `citefinder --version` and `citefinder -V` print `citefinder <version>` on
+  one plain line and exit, before any other option or command is read.
 
 ## [0.15.0] - 2026-12-09
 

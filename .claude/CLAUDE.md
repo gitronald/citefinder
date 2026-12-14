@@ -9,7 +9,7 @@ citefinder/
 ├── cache.py            # JSONL cache, layered read-only fallbacks, maintenance
 ├── client.py           # CrossrefClient
 ├── config.py           # cache-path resolution and config-file loading (CLI only)
-├── openalex.py         # OpenAlexClient, abstract reconstruction, DataCite routing
+├── openalex.py         # OpenAlexClient, abstract reconstruction, OA locations, DataCite routing
 ├── openlibrary.py      # OpenLibraryClient (books by ISBN, search)
 ├── loc.py              # LocClient (Library of Congress SRU) and MARC reader
 ├── books.py            # book records by ISBN, compare_book

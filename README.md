@@ -509,6 +509,8 @@ new_bib = table_to_bib(df)  # back to .bib, null cells skipped
 ## CLI usage
 
 ```bash
+citefinder --version                                     # installed version (also -V)
+
 # OpenAlex (default)
 citefinder doi 10.48550/arXiv.2410.21554 --mailto you@example.com
 citefinder search "Backstabber's Knife Collection" --rows 3
