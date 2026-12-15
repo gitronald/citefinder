@@ -39,6 +39,7 @@ from citefinder._base import (
     DEFAULT_MAX_WAIT,
     DEFAULT_TIMEOUT,
     CachedJsonClient,
+    _strip_mailto,
 )
 from citefinder.cache import JsonlCache, LayeredCache
 
@@ -357,10 +358,11 @@ class WorldBankClient(CachedJsonClient):
 
     def _page(self, url: str, *, refresh: bool, offline: bool) -> WdsPage | None:
         if offline:
-            if self.cache is None or url not in self.cache:
+            key = _strip_mailto(url)  # the key `_get` stores under
+            if self.cache is None or key not in self.cache:
                 raise NotCachedError(url)
             self.cache_hits += 1
-            return self.cache.get(url)
+            return self.cache.get(key)
         return self._get(url, refresh=refresh, trim=_trim_page)
 
     def search_page(
