@@ -1,7 +1,7 @@
 ---
 id: 28
 slug: world-bank-documents
-status: active
+status: implemented
 branch: feature/028-world-bank-documents
 created: 2026-12-15T09:06:58-08:00
 concluded:
@@ -133,3 +133,4 @@ Checked by hand on 2026-12-15:
 - **2026-12-15T14:58:42-08:00** — Live run, 10 requests in all, cached in a scratch file outside the repo: 8 by hand to fix the answer shape (a report number, a title search, the guid filter, an empty result, a populated facet, and a report number with a space and in lowercase) and 2 through the new command (--report and --guid with a PDF link). Found: dois comes as a plain string, not a list; a guid= filter returns the one document, so by_guid uses it; repnb=WPS 9852 finds nothing while WPS9852 and wps9852 find it, so the client drops whitespace from a report number. Recorded answers are in tests/wb_fixtures.py.
 - **2026-12-15T14:58:54-08:00** — PR opened: https://github.com/gitronald/citefinder/pull/110
 - **2026-12-15T14:59:25-08:00** — Checks at ed3df81 (dev unchanged since activation, so no merge): ruff check, ruff format --check, pyrefly, and pytest all pass; 1168 tests, coverage 98.76%, worldbank.py 100%.
+- **2026-12-15T14:59:28-08:00** — Implemented: 5 commits ahead of `dev`.
