@@ -1,8 +1,8 @@
 ---
 id: 28
 slug: world-bank-documents
-status: draft
-branch:
+status: active
+branch: feature/028-world-bank-documents
 created: 2026-12-15T09:06:58-08:00
 concluded:
 pr:
@@ -122,3 +122,11 @@ Checked by hand on 2026-12-15:
 - Using the catalog inside `verify` or `build-bib`. That can follow once the
   command has been used on real reference lists.
 - Deciding a corporate author or rewriting a title from the catalog.
+
+## Log
+
+- **2026-12-15T14:52:33-08:00** — Activated.
+  - Branch: `feature/028-world-bank-documents`
+  - Base: `dev` at `0b43273`
+  - Worktree: `.worktrees/028-world-bank-documents`
+  - PR: pending
