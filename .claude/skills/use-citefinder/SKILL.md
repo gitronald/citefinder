@@ -5,7 +5,7 @@ metadata:
   version: "1.7.0"
   pkgskills-host: "citefinder"
   pkgskills-host-version: "0.16.1a0"
-  pkgskills-version: "0.6.3"
+  pkgskills-version: "0.8.0"
   pkgskills-mode: "local"
   pkgskills-note: "generated; install overwrites edits"
 ---
