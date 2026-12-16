@@ -1,11 +1,11 @@
 ---
 id: 28
 slug: world-bank-documents
-status: active
+status: done
 branch: feature/028-world-bank-documents
 created: 2026-12-15T09:06:58-08:00
-concluded:
-pr:
+concluded: 2026-12-15T16:07:59-08:00
+pr: https://github.com/gitronald/citefinder/pull/110
 ---
 
 # World Bank documents catalog client
@@ -130,3 +130,16 @@ Checked by hand on 2026-12-15:
   - Base: `dev` at `0b43273`
   - Worktree: `.worktrees/028-world-bank-documents`
   - PR: pending
+- **2026-12-15T14:58:42-08:00** — Live run, 10 requests in all, cached in a scratch file outside the repo: 8 by hand to fix the answer shape (a report number, a title search, the guid filter, an empty result, a populated facet, and a report number with a space and in lowercase) and 2 through the new command (--report and --guid with a PDF link). Found: dois comes as a plain string, not a list; a guid= filter returns the one document, so by_guid uses it; repnb=WPS 9852 finds nothing while WPS9852 and wps9852 find it, so the client drops whitespace from a report number. Recorded answers are in tests/wb_fixtures.py.
+- **2026-12-15T14:58:54-08:00** — PR opened: https://github.com/gitronald/citefinder/pull/110
+- **2026-12-15T14:59:25-08:00** — Checks at ed3df81 (dev unchanged since activation, so no merge): ruff check, ruff format --check, pyrefly, and pytest all pass; 1168 tests, coverage 98.76%, worldbank.py 100%.
+- **2026-12-15T14:59:28-08:00** — Implemented: 5 commits ahead of `dev`.
+- **2026-12-15T16:08:13-08:00** — Review gate run (medium) on PR #110; one fix commit, cdc38a5.
+  - Review follow-up: raised 6. Actioned: document links of the documentdetail landing-page form were refused by guid_from, by_url, and --guid; the link pattern now takes both forms, with test_guid_from and the by_url test covering it and the help, README, skill, and changelog updated. Also simplified WorldBankClient's min_interval to a plain default, as WikidataClient has. Conscious no-ops: the offline branch repeating _get's cache-hit logic (one client has an offline mode), the CLI's early guid check (exits 2 before a cache file is made), _dois splitting on semicolons and commas (the catalog's DOIs are 10.1596), and --offline winning over --refresh. Checks after the fix: ruff check, ruff format --check, pyrefly, and pytest pass; 1169 tests, coverage 98.76%.
+
+## Retrospective
+
+- The hand-run of the API before fixing the parser paid off: it caught three shapes the spec had wrong or missed (`dois` as a plain string, the `guid=` filter returning one document, `repnb` failing on a space), all now pinned by recorded fixtures.
+- Shipped as specified: search, report filter, guid and link lookups, the command, cache routing, and docs. The one addition was `--offline`, which needed a small cache-only path in the client.
+- The review found a gap in link parsing: only the `curated/` form was read, while the site's `documentdetail/` landing pages carry the same guid. A test listing every link shape a reference list carries would have caught it sooner.
+- Using the catalog inside `verify` and `build-bib` stays out of scope until the command has been run on real reference lists.

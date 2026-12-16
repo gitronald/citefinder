@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `citefinder worldbank` searches the World Bank Documents & Reports
+  catalog by title words, a report number (`--report`), or a guid or
+  `documents.worldbank.org` link (`curated/...` or `documentdetail/...`,
+  with `--guid`), and prints each
+  document's title, report number, type, date, series, authors, owning
+  unit, DOIs, and links (`--json` for the parsed records). A title search
+  returns candidates; only a guid or a link identifies a document.
+  `--offline` answers from the cache only. Requests are anonymous, paced
+  at one a second (`WORLDBANK_MIN_INTERVAL`, `[worldbank]` in the config),
+  and cached under `worldbank.jsonl`, which `cache stats`, `merge`, and
+  `compact` route like the other sources.
+- `WorldBankClient` (`search`, `search_page`, `by_guid`, `by_url`),
+  `WbDocument`, and `parse_wds` for the same in Python
+- The `use-citefinder` skill covers World Bank documents, including how to
+  read a match
+
 ### Changed
 
 - Docs: README and the skill-packaging rule lead with the per-repo setup (`uv add citefinder`, `uv run citefinder install --local`); the global install is an aside

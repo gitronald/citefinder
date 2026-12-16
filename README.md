@@ -24,6 +24,11 @@ records. Each returns candidates with their evidence, never a single answer.
 `citefinder.identifiers` gives the canonical URL form of the profile links a
 person record carries.
 
+For World Bank reports, working papers, and policy notes, which often carry
+no DOI, it searches the bank's own
+[Documents & Reports](https://documents.worldbank.org) catalog by title
+words, report number, or a `documents.worldbank.org/curated/...` link.
+
 ## Configuration
 
 OpenAlex works without authentication, but a free API key gives you higher
@@ -84,6 +89,10 @@ min_interval = 6.0              # the default anonymously; 0.2 with a client id
 [wikidata]                      # Wikidata entity search; no contact sent
 max_retries = 3
 min_interval = 0.5
+
+[worldbank]                     # World Bank documents catalog; no contact sent
+max_retries = 3
+min_interval = 1.0
 ```
 
 In `pyproject.toml` the same keys sit under `[tool.citefinder]`,
@@ -94,7 +103,7 @@ Precedence, highest first:
 | Source | Names |
 |---|---|
 | CLI flag | `--cache`, `--out`, `--cache-dir`, `--api-key`, `--mailto`, `--max-retries`, `--min-interval` |
-| Shell environment, then a project-local `.env` (cwd or any parent) | `CITEFINDER_CACHE_DIR`, `OPENALEX_API_KEY`, `OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `OPENLIBRARY_MAILTO`, `ROR_CLIENT_ID`, and `<SOURCE>_MAX_RETRIES` / `<SOURCE>_MIN_INTERVAL` for `OPENALEX`, `CROSSREF`, `OPENLIBRARY`, `LOC`, `ORCID`, `ROR`, and `WIKIDATA` |
+| Shell environment, then a project-local `.env` (cwd or any parent) | `CITEFINDER_CACHE_DIR`, `OPENALEX_API_KEY`, `OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `OPENLIBRARY_MAILTO`, `ROR_CLIENT_ID`, and `<SOURCE>_MAX_RETRIES` / `<SOURCE>_MIN_INTERVAL` for `OPENALEX`, `CROSSREF`, `OPENLIBRARY`, `LOC`, `ORCID`, `ROR`, `WIKIDATA`, and `WORLDBANK` |
 | Project config | `[tool.citefinder]` in `pyproject.toml`, or `citefinder.toml` |
 | User config | `~/.config/citefinder/config.toml` |
 | Built-in default | `~/.cache/citefinder/` for lookups, none for `verify` and `build-bib` (they stop and ask for a cache directory), 3 retries, and each source's own pacing (see [Rate limits and retries](#rate-limits-and-retries)) |
@@ -455,6 +464,7 @@ from citefinder import (
     OrcidClient,
     RorClient,
     WikidataClient,
+    WorldBankClient,
     find_person,
     verify_orcid,
 )
@@ -485,6 +495,12 @@ RorClient(cache_path="ror.jsonl").match_affiliation(
 )
 WikidataClient(cache_path="wikidata.jsonl").lookup("Stanford University")
 
+# A World Bank document by its link, or candidates by report number or title
+wb = WorldBankClient(cache_path="worldbank.jsonl")
+wb.by_url("https://documents.worldbank.org/curated/en/589171637156811373")
+wb.search(report="WPS9852")
+wb.search("Lesotho poverty assessment", rows=5)
+
 # Profile links in canonical form; what does not parse comes back unchanged
 normalize("twitter", "@jane_doe")  # 'https://x.com/jane_doe'
 normalize("linkedin", "linkedin.com/in/jane-doe/?utm_source=share")
@@ -498,6 +514,8 @@ misplaced("website", "https://www.linkedin.com/in/jane-doe")  # 'linkedin'
 `RorClient.match_affiliation` uses ROR's affiliation matcher, which also parses a whole affiliation line; each `RorCandidate` carries the score, the matching type, and whether ROR `chosen` it. Anonymous requests are paced at one per six seconds (ROR allows 50 in five minutes); a client id from ROR, passed as `client_id` or set as `ROR_CLIENT_ID`, raises the limit and goes in a header, never a cache key. `WikidataClient.lookup` searches labels and aliases and reads each hit's website (P856), countries (P17), and ROR id (P6782), at most three requests. A label match is not identity for either: read the description, country, and website before taking a candidate.
 
 None of these sends a personal contact: ORCID asks for none, and ROR and Wikidata get the package's User-Agent.
+
+`WorldBankClient` searches the World Bank's Documents & Reports catalog (`search.worldbank.org/api/v3/wds`), anonymously and paced at one request a second. `by_guid` and `by_url` find the one document behind a `documents.worldbank.org/curated/en/<guid>/...` link (landing page, PDF, or text file) or a `.../documentdetail/<guid>/...` landing page; `search` takes title words, a report number (`repnb`, with spaces dropped, since the catalog writes `WPS9852`), or both, and returns candidates, since report titles repeat across series, languages, and volumes. Each `WbDocument` carries the title, report number, ISO date, type, series and series number (from `colti`), authors in the catalog's `Family, Given` form, the owning unit, DOIs, and the landing, PDF, and text links. `authors` is empty when the catalog records none, and the owning unit is reported beside it; the client never invents a corporate author. The record is the bank's metadata, not the title page: use it for what the document is silent on, and trust the document where the two disagree. `parse_wds` flattens a decoded answer without the network. No `fl` field list is sent, because with one the API leaves `authors` out; each page is trimmed to the fields read before it is cached, and an empty result is cached like a 404.
 
 ### Bib ↔ table
 
@@ -539,6 +557,9 @@ uv run citefinder person "Jane Doe" --institution "Example University" --since 2
 uv run citefinder ror "Stanford University"                     # ROR affiliation matching
 uv run citefinder ror "Dept. of Physics, Stanford University, Stanford, CA"   # ...a whole affiliation line
 uv run citefinder wikidata "Stanford University"                # Wikidata items with website, country, ROR id
+uv run citefinder worldbank --guid "https://documents.worldbank.org/curated/en/589171637156811373"   # a World Bank document by link
+uv run citefinder worldbank --report WPS9852                    # ...by report number
+uv run citefinder worldbank "Lesotho poverty assessment" --rows 5 --json   # ...candidates by title words
 
 # Crossref
 uv run citefinder crossref doi 10.1126/science.aap9559 --mailto you@example.com
@@ -612,6 +633,8 @@ With `--books`, a book entry that has an `isbn` and no `doi` is checked against 
 
 `orcid` prints the iD's `verdict`, a `detail`, its `url`, and the record's public `names`, and exits 1 on `bad-checksum`, `not-found`, `name-mismatch`, or `error`; `--offline` stops after the check digit and writes nothing. `person` prints the name search's candidates as JSON (ORCID, last known institutions, works count, `name_match`, `display_name_match`, `institution_match`, and for the first `--max-candidates`, default 5, topics, `recent` works, and `shared_works` per `--coauthor-of` name), with a summary on stderr saying what it left out. `ror` prints the `chosen` ROR id (null when ROR chose none) and the ranked `candidates`; `wikidata` prints the hits with how each matched. Both exit 1 when nothing matches. All four cache what they fetch under `<cache_dir>/<source>.jsonl` (`orcid`, `openalex`, `ror`, `wikidata`), and none merges or writes a choice back.
 
+`worldbank` prints each document's title, report number, type, date, series, volume (when there are several), authors (`none recorded` when the catalog has none), owning unit, DOIs, guid, and links; `--json` prints the `query`, the catalog's `total`, and the parsed `documents`. `--guid` takes a guid or a curated link and cannot be combined with TERMS or `--report`. It exits 1 when nothing matches, and with `--offline` (answer from the cache only) when the request is not cached; `--refresh` asks again. It caches under `<cache_dir>/worldbank.jsonl`.
+
 `bib-to-table` and `table-to-bib` are inverses: the first turns a `.bib` into a wide table (terminal view by default, `--csv` for piping), the second reads such a CSV back into a `.bib`. Useful for spreadsheet-style review or bulk edits before regenerating the file. The round-trip is lossless on data; within-entry field order and source-file formatting are not preserved. Input that cannot round-trip — a bib field named `key` or `entry_type`, a cell with unbalanced braces — is refused with an error and exit 1 rather than written out with data silently lost.
 
 `build-bib` writes the `.bib` and, under the cache root in the directory `verify` uses for that bib, a `provenance.jsonl` with one line per entry: every field, where it came from, and whether it was copied, normalized, inferred, or overridden. It ends by listing each inferred field with its reason. A fix goes in `overrides.toml` in that directory, keyed by DOI with a `field`, a `value`, and a `reason`, and the field is labeled `override` on the next build. The build reads only cached lookups: a DOI that was never looked up is an error naming the command to run.
@@ -621,7 +644,7 @@ With `--books`, a book entry that has an `isbn` and no `doi` is checked against 
 - `--cache PATH` — JSONL cache path. Defaults to `<cache_dir>/<source>.jsonl`
   for the source the command asks: `openalex.jsonl` for the top-level
   lookups and `person`, `crossref.jsonl` for the `crossref` subcommands, and
-  `orcid.jsonl`, `ror.jsonl`, and `wikidata.jsonl` for those commands, with
+  `orcid.jsonl`, `ror.jsonl`, `wikidata.jsonl`, and `worldbank.jsonl` for those commands, with
   `cache_dir` falling back to `~/.cache/citefinder/`. Separate files so
   sources don't mix. Overrides `--cache-dir`.
 - `--cache-dir DIR` — Directory the cache path derives from; for `verify`,
@@ -632,7 +655,8 @@ With `--books`, a book entry that has an `isbn` and no `doi` is checked against 
   config. `verify` and `build-bib` require one of these. For per-project caches, set it once in the project config rather
   than passing a flag on every command — see
   [Configuration](#configuration).
-- `--rows N` *(`search`, `crossref search`, `person`, `ror`, `wikidata`)* —
+- `--rows N` *(`search`, `crossref search`, `person`, `ror`, `wikidata`,
+  `worldbank`)* —
   Number of results to return or candidates to read. The default differs by
   command; see its `--help`.
 - `--mailto EMAIL` — Contact address for the source. It puts a Crossref
@@ -656,7 +680,8 @@ With `--books`, a book entry that has an `isbn` and no `doi` is checked against 
 - `--min-interval SECONDS` — Minimum gap between consecutive requests.
   Default `0.1` for OpenAlex; for Crossref `1.0`, or `0.34` with a `mailto`
   set; `1.0` for Open Library and the Library of Congress; `0.25` for ORCID;
-  `6.0` for ROR, or `0.2` with a client id; `0.5` for Wikidata. Also
+  `6.0` for ROR, or `0.2` with a client id; `0.5` for Wikidata; `1.0` for the
+  World Bank catalog. Also
   `OPENALEX_MIN_INTERVAL` / `CROSSREF_MIN_INTERVAL` in the env or
   `min_interval` in `config.toml`.
   `verify` reads the variables for whichever `--source` it runs against.

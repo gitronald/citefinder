@@ -475,6 +475,10 @@ def test_summarize_tells_searches_lookups_and_snapshots_apart(tmp_path: Path) ->
                 "lookup",
             ),
         ],
+        "worldbank": [
+            ("https://search.worldbank.org/api/v3/wds?format=json&qterm=x", "search"),
+            ("https://search.worldbank.org/api/v3/wds?format=json&guid=1", "lookup"),
+        ],
     }
     rows = [row(key, {"v": 1}, 1.0) for pairs in keys.values() for key, _ in pairs]
     summary = summarize_caches([write(tmp_path / "all.jsonl", *rows)])
