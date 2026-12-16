@@ -33,7 +33,7 @@ citefinder/
 │   └── skills/use-citefinder/
 │       ├── SKILL.md    # canonical `use-citefinder` skill body
 │       └── references/ # docs loaded with `citefinder doc use-citefinder/<name>`
-└── cli.py              # Typer CLI: doi, isbn, search, author, authors-from-cache (--same-names), author-fragments, orcid, person, ror, wikidata, worldbank, ratelimit, bib-to-table, table-to-bib, verify (--books), build-bib (--strict), drift, config, crossref (doi, search, chapter) and cache (stats, merge, compact) subcommands; skill, doc, install mounted from pkgskills
+└── cli.py              # Typer CLI: doi, isbn, search, author, authors-from-cache (--same-names), author-fragments, orcid, person, ror, wikidata, worldbank, ratelimit, bib-to-table, table-to-bib, verify (--books), build-bib (--strict), drift, config, crossref (doi, search, chapter) and cache (stats, merge, compact) subcommands; skill, doc, install, uninstall mounted from pkgskills
 ```
 
 `.claude/skills/use-citefinder/SKILL.md` is a generated stub: edit the skill
