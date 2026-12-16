@@ -408,6 +408,7 @@ def test_cli_reports_a_request_error(
         ((), "give TERMS, --report, or --guid"),
         (("x", "--guid", GUID), "--guid cannot be combined"),
         (("--report", "WPS1", "--guid", GUID), "--guid cannot be combined"),
+        (("--guid", GUID, "--rows", "3"), "--guid cannot be combined"),
         (("--guid", "WPS9852"), "not a World Bank document guid or link"),
     ],
 )

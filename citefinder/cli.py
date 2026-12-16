@@ -1352,7 +1352,9 @@ def worldbank_cmd(
         help="A document's guid, or a documents.worldbank.org link: curated/... "
         "(landing page, PDF, or text file) or documentdetail/....",
     ),
-    rows: int = typer.Option(10, "--rows", min=1, help="Documents to ask for."),
+    rows: int | None = typer.Option(
+        None, "--rows", min=1, help="Documents to ask for in a search (default 10)."
+    ),
     as_json: bool = typer.Option(
         False, "--json", help="Print the parsed records as JSON."
     ),
@@ -1373,7 +1375,8 @@ def worldbank_cmd(
 
     TERMS searches the full text; `--report` filters on the report number;
     the two combine. `--guid` takes a guid or a document link and finds the
-    one document behind it, and cannot be combined with either. Prints each
+    one document behind it, and cannot be combined with either or with
+    `--rows`. Prints each
     document's title, report number, type, date, series, authors, owning
     unit, DOIs, and links; `--json` prints `query`, `total`, and the parsed
     `documents`.
@@ -1385,8 +1388,11 @@ def worldbank_cmd(
     `--offline` when the request is not cached.
     """
     has_search = bool((terms and terms.split()) or (report and report.split()))
-    if guid is not None and has_search:
-        typer.echo("Error: --guid cannot be combined with TERMS or --report", err=True)
+    if guid is not None and (has_search or rows is not None):
+        typer.echo(
+            "Error: --guid cannot be combined with TERMS, --report, or --rows",
+            err=True,
+        )
         raise typer.Exit(code=2)
     if guid is None and not has_search:
         typer.echo("Error: give TERMS, --report, or --guid", err=True)
@@ -1410,7 +1416,11 @@ def worldbank_cmd(
             query = {"terms": terms, "report": report}
             with _report_errors(requests.RequestException):
                 page = client.search_page(
-                    terms, report, rows, refresh=refresh, offline=offline
+                    terms,
+                    report,
+                    10 if rows is None else rows,
+                    refresh=refresh,
+                    offline=offline,
                 )
             documents = parse_wds(page)
             raw_total = page.get("total")
