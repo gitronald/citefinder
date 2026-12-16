@@ -1,6 +1,6 @@
 [project]
 name = "citefinder"
-version = "0.16.1a0"
+version = "0.17.0"
 description = "Look up references, books, people, and organizations with local JSONL caching"
 authors = [
     {name = "gitronald", email = "gitronald@users.noreply.github.com"}
