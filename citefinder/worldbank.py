@@ -88,9 +88,12 @@ _FIELDS = (
     "disclosure_date",
 )
 
-# The guid in a curated link: `documents.worldbank.org/curated/en/<guid>/...`,
-# also under `documents1.` and without the language segment.
-_CURATED_GUID = re.compile(r"/curated/(?:[a-z]{2}/)?(\d{6,})(?:[/?#]|$)", re.IGNORECASE)
+# The guid in a document link: `documents.worldbank.org/curated/en/<guid>/...`
+# (also under `documents1.` and without the language segment) or the landing
+# page `.../documents-reports/documentdetail/<guid>/...`.
+_CURATED_GUID = re.compile(
+    r"/(?:curated/(?:[a-z]{2}/)?|documentdetail/)(\d{6,})(?:[/?#]|$)", re.IGNORECASE
+)
 _BARE_GUID = re.compile(r"\d{6,}")
 
 
@@ -296,8 +299,7 @@ def _report_key(report: str) -> str:
 class WorldBankClient(CachedJsonClient):
     """The Documents & Reports search API, anonymous and paced.
 
-    No contact is sent; the API asks for none. `min_interval` defaults to
-    `WORLDBANK_MIN_INTERVAL`.
+    No contact is sent; the API asks for none.
     """
 
     def __init__(
@@ -309,7 +311,7 @@ class WorldBankClient(CachedJsonClient):
         max_retries: int = DEFAULT_MAX_RETRIES,
         backoff_base: float = DEFAULT_BACKOFF_BASE,
         max_wait: float = DEFAULT_MAX_WAIT,
-        min_interval: float | None = None,
+        min_interval: float = WORLDBANK_MIN_INTERVAL,
         *,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
@@ -325,9 +327,7 @@ class WorldBankClient(CachedJsonClient):
             max_retries=max_retries,
             backoff_base=backoff_base,
             max_wait=max_wait,
-            min_interval=WORLDBANK_MIN_INTERVAL
-            if min_interval is None
-            else min_interval,
+            min_interval=min_interval,
             sleep=sleep,
             monotonic=monotonic,
             clock=clock,
@@ -425,7 +425,7 @@ class WorldBankClient(CachedJsonClient):
     def by_url(
         self, url: str, *, refresh: bool = False, offline: bool = False
     ) -> WbDocument | None:
-        """The document a `documents.worldbank.org/curated/...` link points to.
+        """The document a `documents.worldbank.org` link points to.
 
         Read by the guid in the link, so the landing page, the PDF, and the
         text file all find the same record. `ValueError` for a link with no

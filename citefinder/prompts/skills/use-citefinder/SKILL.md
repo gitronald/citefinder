@@ -246,7 +246,7 @@ The World Bank's Documents & Reports catalog holds its reports, working papers, 
 {cli} worldbank "Lesotho poverty assessment" --rows 5   # title words: candidates only
 ```
 
-- **Match by link, never by title alone.** `--guid` takes the number in a `documents.worldbank.org/curated/en/<guid>/...` link, or the whole link (landing page, PDF, or text file), and finds the one document behind it. A title search returns candidates: titles repeat across series, languages, and volumes, and near neighbours rank first. Confirm a candidate by its report number, date, and authors before taking it.
+- **Match by link, never by title alone.** `--guid` takes the number in a `documents.worldbank.org/curated/en/<guid>/...` link, or the whole link (landing page, PDF, or text file, or a `.../documentdetail/<guid>/...` landing page), and finds the one document behind it. A title search returns candidates: titles repeat across series, languages, and volumes, and near neighbours rank first. Confirm a candidate by its report number, date, and authors before taking it.
 - **`--report`** filters on the report number. Spaces are dropped before sending, since the catalog writes `WPS9852` where a reference writes `WPS 9852`. It combines with title words.
 - **The catalog fills gaps; it does not overrule the document.** The record is the bank's metadata, not the title page. Take from it what the document is silent on (report number, series and number, owning unit, type) and trust the document's own title page where the two disagree.
 - **No author means none recorded.** `authors` is empty for many institutional reports; the owning unit (`owner`) is printed beside it. Deciding on a corporate author is your call, not the catalog's.

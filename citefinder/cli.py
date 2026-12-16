@@ -1349,8 +1349,8 @@ def worldbank_cmd(
     guid: str | None = typer.Option(
         None,
         "--guid",
-        help="A document's guid, or a documents.worldbank.org/curated/... link "
-        "(landing page, PDF, or text file).",
+        help="A document's guid, or a documents.worldbank.org link: curated/... "
+        "(landing page, PDF, or text file) or documentdetail/....",
     ),
     rows: int = typer.Option(10, "--rows", min=1, help="Documents to ask for."),
     as_json: bool = typer.Option(
@@ -1372,7 +1372,7 @@ def worldbank_cmd(
     """Search the World Bank Documents & Reports catalog.
 
     TERMS searches the full text; `--report` filters on the report number;
-    the two combine. `--guid` takes a guid or a curated link and finds the
+    the two combine. `--guid` takes a guid or a document link and finds the
     one document behind it, and cannot be combined with either. Prints each
     document's title, report number, type, date, series, authors, owning
     unit, DOIs, and links; `--json` prints `query`, `total`, and the parsed

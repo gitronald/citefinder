@@ -33,6 +33,10 @@ runner = CliRunner()
 
 GUID = "589171637156811373"
 LANDING = f"http://documents.worldbank.org/curated/en/{GUID}"
+DETAIL = (
+    "https://documents.worldbank.org/en/publication/documents-reports/"
+    f"documentdetail/{GUID}/becoming-legible-to-the-state"
+)
 PDF = (
     f"https://documents1.worldbank.org/curated/en/{GUID}/pdf/"
     "Becoming-Legible-to-the-State.pdf"
@@ -151,6 +155,7 @@ def test_lists_and_strings_in_place_of_numbered_objects() -> None:
         (LANDING, GUID),
         (PDF, GUID),
         (f"https://documents.worldbank.org/curated/{GUID}?x=1", GUID),
+        (DETAIL, GUID),
         ("https://openknowledge.worldbank.org/handle/10986/1", None),
         ("WPS9852", None),
     ],
@@ -239,6 +244,7 @@ def test_by_guid_and_by_url_find_the_one_document(
     # The landing page and the PDF read the same guid, from the cache.
     assert wb.by_url(LANDING) == doc
     assert wb.by_url(PDF) == doc
+    assert wb.by_url(DETAIL) == doc
     assert session.get.call_count == 1
 
 

@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `citefinder worldbank` searches the World Bank Documents & Reports
   catalog by title words, a report number (`--report`), or a guid or
-  `documents.worldbank.org/curated/...` link (`--guid`), and prints each
+  `documents.worldbank.org` link (`curated/...` or `documentdetail/...`,
+  with `--guid`), and prints each
   document's title, report number, type, date, series, authors, owning
   unit, DOIs, and links (`--json` for the parsed records). A title search
   returns candidates; only a guid or a link identifies a document.
