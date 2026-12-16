@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-15
+
+### Added
+
+- `citefinder worldbank` searches the World Bank Documents & Reports
+  catalog by title words, a report number (`--report`), or a guid or
+  `documents.worldbank.org` link (`curated/...` or `documentdetail/...`,
+  with `--guid`), and prints each
+  document's title, report number, type, date, series, authors, owning
+  unit, DOIs, and links (`--json` for the parsed records). A title search
+  returns candidates; only a guid or a link identifies a document.
+  `--offline` answers from the cache only. Requests are anonymous, paced
+  at one a second (`WORLDBANK_MIN_INTERVAL`, `[worldbank]` in the config),
+  and cached under `worldbank.jsonl`, which `cache stats`, `merge`, and
+  `compact` route like the other sources.
+- `WorldBankClient` (`search`, `search_page`, `by_guid`, `by_url`),
+  `WbDocument`, and `parse_wds` for the same in Python
+- The `use-citefinder` skill covers World Bank documents, including how to
+  read a match
+- `citefinder uninstall [--local] [--yes]` removes the skill stub citefinder
+  generated, and nothing else; without `--yes` it lists what it would remove
+
+### Changed
+
+- Docs: README and the skill-packaging rule lead with the per-repo setup (`uv add citefinder`, `uv run citefinder install --local`); the global install is an aside
+- Requires pkgskills 0.8.0 or later. `install --local` now warns, and
+  `install --check` notes, when the repo carrying the stub does not depend on
+  citefinder
+- Dependencies: typer 0.29 (which now requires pydantic) and polars 2.2
+
 ## [0.16.0] - 2026-12-14
 
 ### Added

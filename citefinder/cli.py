@@ -109,6 +109,14 @@ from citefinder.person import (
 from citefinder.ror import ROR_CLIENT_MIN_INTERVAL, ROR_MIN_INTERVAL, RorClient
 from citefinder.verify import Result, Source, verify_entry
 from citefinder.wikidata import WIKIDATA_MIN_INTERVAL, WikidataClient
+from citefinder.worldbank import (
+    WORLDBANK_MIN_INTERVAL,
+    NotCachedError,
+    WbDocument,
+    WorldBankClient,
+    guid_from,
+    parse_wds,
+)
 
 # Load `.env` from the working directory or a parent; CLI only, never the library.
 load_dotenv(find_dotenv(usecwd=True))
@@ -384,6 +392,9 @@ RorMaxRetriesOption, RorMinIntervalOption = _pacing_options(
 )
 WikidataMaxRetriesOption, WikidataMinIntervalOption = _pacing_options(
     "wikidata", str(WIKIDATA_MIN_INTERVAL)
+)
+WorldBankMaxRetriesOption, WorldBankMinIntervalOption = _pacing_options(
+    "worldbank", str(WORLDBANK_MIN_INTERVAL)
 )
 NoLocOption = typer.Option(
     False,
@@ -1295,6 +1306,148 @@ def wikidata_cmd(
     _emit({"query": name, "candidates": [c.as_dict() for c in candidates]})
 
 
+def _wb_lines(number: int, doc: WbDocument) -> list[str]:
+    """One document as indented `label  value` lines under its title."""
+    doc_type = doc.doc_type
+    if doc.major_type and doc.major_type != doc_type:
+        doc_type = f"{doc_type} ({doc.major_type})" if doc_type else doc.major_type
+    series = doc.series
+    if series and doc.series_number:
+        series = f"{series}, no. {doc.series_number}"
+    volume = None
+    if doc.total_volumes and doc.total_volumes != "1":
+        volume = f"{doc.volume or '?'} of {doc.total_volumes}"
+    rows: list[tuple[str, str | None]] = [
+        ("report", doc.report_number),
+        ("type", doc_type),
+        ("date", doc.date),
+        ("series", series),
+        ("volume", volume),
+        ("authors", "; ".join(doc.authors) or "none recorded"),
+        ("owner", doc.owner),
+        ("doi", ", ".join(doc.dois) or None),
+        ("guid", doc.guid),
+        ("url", doc.url),
+        ("pdf", doc.pdfurl),
+        ("text", doc.txturl),
+    ]
+    lines = [f"{number}. {doc.title or '(no title)'}"]
+    lines += [f"   {label:<8} {value}" for label, value in rows if value]
+    return lines
+
+
+@app.command("worldbank")
+def worldbank_cmd(
+    terms: str | None = typer.Argument(
+        None, metavar="[TERMS]", help="Title words or other free text to search for."
+    ),
+    report: str | None = typer.Option(
+        None,
+        "--report",
+        help="Report number, such as WPS9852 (spaces are dropped before sending).",
+    ),
+    guid: str | None = typer.Option(
+        None,
+        "--guid",
+        help="A document's guid, or a documents.worldbank.org link: curated/... "
+        "(landing page, PDF, or text file) or documentdetail/....",
+    ),
+    rows: int | None = typer.Option(
+        None, "--rows", min=1, help="Documents to ask for in a search (default 10)."
+    ),
+    as_json: bool = typer.Option(
+        False, "--json", help="Print the parsed records as JSON."
+    ),
+    offline: bool = typer.Option(
+        False, "--offline", help="Answer from the cache only; make no request."
+    ),
+    refresh: bool = typer.Option(
+        False, "--refresh", help="Ask the catalog again in place of the cached answer."
+    ),
+    cache: Path | None = typer.Option(
+        None, "--cache", help=_CACHE_HELP.format(source="worldbank")
+    ),
+    cache_dir: Path | None = CacheDirOption,
+    max_retries: int | None = WorldBankMaxRetriesOption,
+    min_interval: float | None = WorldBankMinIntervalOption,
+) -> None:
+    """Search the World Bank Documents & Reports catalog.
+
+    TERMS searches the full text; `--report` filters on the report number;
+    the two combine. `--guid` takes a guid or a document link and finds the
+    one document behind it, and cannot be combined with either or with
+    `--rows`. Prints each
+    document's title, report number, type, date, series, authors, owning
+    unit, DOIs, and links; `--json` prints `query`, `total`, and the parsed
+    `documents`.
+
+    A title search returns candidates, not an answer: titles repeat across
+    series, languages, and volumes. Only a guid or a link identifies a
+    document. `authors` is empty when the catalog records none; the owning
+    unit is printed beside it. Exits 1 when nothing matches, or with
+    `--offline` when the request is not cached.
+    """
+    has_search = bool((terms and terms.split()) or (report and report.split()))
+    if guid is not None and (has_search or rows is not None):
+        typer.echo(
+            "Error: --guid cannot be combined with TERMS, --report, or --rows",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    if guid is None and not has_search:
+        typer.echo("Error: give TERMS, --report, or --guid", err=True)
+        raise typer.Exit(code=2)
+    if guid is not None and guid_from(guid) is None:
+        typer.echo(f"Error: not a World Bank document guid or link: {guid}", err=True)
+        raise typer.Exit(code=2)
+    client = WorldBankClient(
+        cache_path=_cache_path("worldbank", cache, cache_dir),
+        **_client_kwargs(max_retries, min_interval),
+    )
+    query: dict[str, str | None]
+    try:
+        if guid is not None:
+            query = {"guid": guid}
+            with _report_errors(requests.RequestException):
+                found = client.by_guid(guid, refresh=refresh, offline=offline)
+            documents = [found] if found is not None else []
+            total = len(documents)
+        else:
+            query = {"terms": terms, "report": report}
+            with _report_errors(requests.RequestException):
+                page = client.search_page(
+                    terms,
+                    report,
+                    10 if rows is None else rows,
+                    refresh=refresh,
+                    offline=offline,
+                )
+            documents = parse_wds(page)
+            raw_total = page.get("total")
+            total = raw_total if isinstance(raw_total, int) else len(documents)
+    except NotCachedError:
+        typer.echo("not in the cache (run without --offline to ask)", err=True)
+        raise typer.Exit(code=1) from None
+    label = guid if guid is not None else " ".join(v for v in (terms, report) if v)
+    if not documents:
+        typer.echo(f"no World Bank document: {label}", err=True)
+        raise typer.Exit(code=1)
+    if as_json:
+        _emit(
+            {
+                "query": query,
+                "total": total,
+                "documents": [doc.as_dict() for doc in documents],
+            }
+        )
+        return
+    typer.echo(f"{len(documents)} of {total} documents")
+    for number, doc in enumerate(documents, 1):
+        typer.echo("")
+        for line in _wb_lines(number, doc):
+            typer.echo(line)
+
+
 def _age(seconds: float) -> str:
     """A rough age for a snapshot."""
     if seconds < 0:
@@ -1758,6 +1911,8 @@ _SETTING_DEFAULTS = {
     "ROR_MAX_RETRIES": str(DEFAULT_MAX_RETRIES),
     "WIKIDATA_MAX_RETRIES": str(DEFAULT_MAX_RETRIES),
     "WIKIDATA_MIN_INTERVAL": str(WIKIDATA_MIN_INTERVAL),
+    "WORLDBANK_MAX_RETRIES": str(DEFAULT_MAX_RETRIES),
+    "WORLDBANK_MIN_INTERVAL": str(WORLDBANK_MIN_INTERVAL),
 }
 
 

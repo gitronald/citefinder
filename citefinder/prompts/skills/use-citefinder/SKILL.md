@@ -1,8 +1,8 @@
 ---
 name: use-citefinder
-description: Look up DOIs, search Crossref or OpenAlex, resolve book chapters, look up books by ISBN, verify whole `.bib` files, build a `.bib` from DOIs, check ORCID iDs, find author profiles by name, and match organizations to ROR or Wikidata with `citefinder` — a small client with a JSONL cache that survives sessions and remembers 404s. Use it whenever the user wants to verify a DOI, find a paper by author + title, check whether a citation is real, look up an arXiv DOI Crossref doesn't index, find a book's publisher or place from its ISBN, audit a `.bib` end-to-end, check that an ORCID iD is a person's, tell namesakes apart, tidy profile links, or find an organization's ROR id — even without the words "Crossref" or "DOI". Phrases like "is this paper real?", "look up this citation", "verify these papers", "audit refs.bib", "what's the DOI for X?", "where was this book published?", "is this ORCID hers?", or "what's the ROR id for X?" should trigger it.
+description: Look up DOIs, search Crossref or OpenAlex, resolve book chapters, look up books by ISBN, verify whole `.bib` files, build a `.bib` from DOIs, check ORCID iDs, find author profiles by name, match organizations to ROR or Wikidata, and look up World Bank reports with `citefinder` — a small client with a JSONL cache that survives sessions and remembers 404s. Use it whenever the user wants to verify a DOI, find a paper by author + title, check whether a citation is real, look up an arXiv DOI Crossref doesn't index, find a book's publisher or place from its ISBN, audit a `.bib` end-to-end, check that an ORCID iD is a person's, tell namesakes apart, tidy profile links, find an organization's ROR id, or check a World Bank report — even without the words "Crossref" or "DOI". Phrases like "is this paper real?", "look up this citation", "verify these papers", "audit refs.bib", "what's the DOI for X?", "where was this book published?", "is this ORCID hers?", or "what's the ROR id for X?" should trigger it.
 metadata:
-  version: "1.6.0"
+  version: "1.7.0"
 ---
 
 # Use citefinder
@@ -26,6 +26,7 @@ metadata:
 - Settling an author-name question a work record cannot: the spelling an author's OpenAlex profile prefers today, whether two differently spelled bylines are one person, or whether one author's works are split across two OpenAlex profiles.
 - Checking a person record: whether an ORCID iD is well formed and belongs to the person named, which OpenAlex profile under a name is the one meant, and the canonical form of each profile link.
 - Resolving an organization name or an affiliation string to a ROR record or a Wikidata item, with its website and country.
+- Checking a World Bank report, working paper, or policy note against the bank's own catalog: its report number, series, type, date, authors, owning unit, and links, for documents Crossref and OpenAlex hold poorly or not at all.
 
 ## Install / availability check
 
@@ -54,7 +55,7 @@ To change this content, edit `citefinder/prompts/skills/use-citefinder/` in
 the citefinder repo and release; there is nothing to re-copy. `{cli} install --check`
 verifies the *stub*, which changes rarely.
 
-## Seven core operations
+## Eight core operations
 
 ### 1. Verify a single DOI
 
@@ -234,6 +235,22 @@ Four commands, each a report of candidates with evidence, never an answer. Nothi
 - **`wikidata`** finds organizations ROR lacks (companies, nonprofits). Each hit carries `match_type`: an `alias` hit can be an unrelated item, so read the `description` and `countries`. A `ror_id` that equals ROR's chosen id cross-checks the two.
 
 To normalize the links on a person record in Python, use `citefinder.identifiers`: `normalize("linkedin", value)` and its siblings return the canonical URL, or the value unchanged when it does not parse (never `None` unless it is `n/a`); `valid_orcid` checks a check digit; `misplaced("website", url)` names the kind a URL belongs to when it sits in the wrong field.
+
+### 8. Look up a World Bank document
+
+The World Bank's Documents & Reports catalog holds its reports, working papers, and policy notes, many with no DOI. `worldbank` searches it and prints each document's title, report number, type, date, series, authors, owning unit, DOIs, and links (`--json` for the parsed records).
+
+```bash
+{cli} worldbank --guid "https://documents.worldbank.org/curated/en/589171637156811373"   # the document behind a link
+{cli} worldbank --report WPS9852                     # by report number
+{cli} worldbank "Lesotho poverty assessment" --rows 5   # title words: candidates only
+```
+
+- **Match by link, never by title alone.** `--guid` takes the number in a `documents.worldbank.org/curated/en/<guid>/...` link, or the whole link (landing page, PDF, or text file, or a `.../documentdetail/<guid>/...` landing page), and finds the one document behind it. A title search returns candidates: titles repeat across series, languages, and volumes, and near neighbours rank first. Confirm a candidate by its report number, date, and authors before taking it.
+- **`--report`** filters on the report number. Spaces are dropped before sending, since the catalog writes `WPS9852` where a reference writes `WPS 9852`. It combines with title words.
+- **The catalog fills gaps; it does not overrule the document.** The record is the bank's metadata, not the title page. Take from it what the document is silent on (report number, series and number, owning unit, type) and trust the document's own title page where the two disagree.
+- **No author means none recorded.** `authors` is empty for many institutional reports; the owning unit (`owner`) is printed beside it. Deciding on a corporate author is your call, not the catalog's.
+- Exits 1 when nothing matches, and with `--offline` when the request is not cached. Requests are anonymous, paced at one a second, and cached under `<cache_dir>/worldbank.jsonl`, an empty result included.
 
 ## Key behaviors to know
 

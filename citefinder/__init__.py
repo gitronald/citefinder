@@ -54,6 +54,7 @@ from citefinder.signals import (
 )
 from citefinder.verify import Result, Source, verify_entry
 from citefinder.wikidata import WikidataCandidate, WikidataClient
+from citefinder.worldbank import WbDocument, WorldBankClient, parse_wds
 
 if TYPE_CHECKING:
     # For type checkers only; at runtime these resolve through `__getattr__`.
@@ -105,9 +106,11 @@ __all__ = [
     "Source",
     "SourceStats",
     "Status",
+    "WbDocument",
     "WikidataCandidate",
     "WikidataClient",
     "Work",
+    "WorldBankClient",
     "bib_to_table",
     "book_record",
     "build_bib",
@@ -127,6 +130,7 @@ __all__ = [
     "openalex_to_work",
     "parse_marcxml",
     "parse_entries",
+    "parse_wds",
     "read_records",
     "reconstruct_abstract",
     "render_bib",

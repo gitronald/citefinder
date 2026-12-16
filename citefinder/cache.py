@@ -165,6 +165,7 @@ SOURCE_HOSTS: dict[str, str] = {
     "pub.orcid.org": "orcid",
     "api.ror.org": "ror",
     "www.wikidata.org": "wikidata",
+    "search.worldbank.org": "worldbank",
 }
 """Request host -> the source that answered it."""
 
@@ -484,6 +485,8 @@ def _key_kind(source: str, key: str) -> str:
         return "search" if "affiliation" in query else "lookup"
     if source == "wikidata":
         return "search" if query.get("action") == ["wbsearchentities"] else "lookup"
+    if source == "worldbank":
+        return "lookup" if "guid" in query else "search"
     return "lookup"
 
 

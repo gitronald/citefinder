@@ -1,7 +1,7 @@
 """Tests for `find_person` and `citefinder person` (synthetic OpenAlex records)."""
 
 import json
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 import requests
@@ -95,7 +95,7 @@ TOPICS = {
 class FakeOpenAlex(OpenAlexClient):
     """Serves the synthetic records, counting each as a network call."""
 
-    built: list[dict[str, Any]] = []
+    built: ClassVar[list[dict[str, Any]]] = []
     fail = False
 
     def __init__(self, **kwargs: Any) -> None:  # no session, no cache

@@ -24,6 +24,11 @@ records. Each returns candidates with their evidence, never a single answer.
 `citefinder.identifiers` gives the canonical URL form of the profile links a
 person record carries.
 
+For World Bank reports, working papers, and policy notes, which often carry
+no DOI, it searches the bank's own
+[Documents & Reports](https://documents.worldbank.org) catalog by title
+words, report number, or a `documents.worldbank.org/curated/...` link.
+
 ## Configuration
 
 OpenAlex works without authentication, but a free API key gives you higher
@@ -84,6 +89,10 @@ min_interval = 6.0              # the default anonymously; 0.2 with a client id
 [wikidata]                      # Wikidata entity search; no contact sent
 max_retries = 3
 min_interval = 0.5
+
+[worldbank]                     # World Bank documents catalog; no contact sent
+max_retries = 3
+min_interval = 1.0
 ```
 
 In `pyproject.toml` the same keys sit under `[tool.citefinder]`,
@@ -94,7 +103,7 @@ Precedence, highest first:
 | Source | Names |
 |---|---|
 | CLI flag | `--cache`, `--out`, `--cache-dir`, `--api-key`, `--mailto`, `--max-retries`, `--min-interval` |
-| Shell environment, then a project-local `.env` (cwd or any parent) | `CITEFINDER_CACHE_DIR`, `OPENALEX_API_KEY`, `OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `OPENLIBRARY_MAILTO`, `ROR_CLIENT_ID`, and `<SOURCE>_MAX_RETRIES` / `<SOURCE>_MIN_INTERVAL` for `OPENALEX`, `CROSSREF`, `OPENLIBRARY`, `LOC`, `ORCID`, `ROR`, and `WIKIDATA` |
+| Shell environment, then a project-local `.env` (cwd or any parent) | `CITEFINDER_CACHE_DIR`, `OPENALEX_API_KEY`, `OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `OPENLIBRARY_MAILTO`, `ROR_CLIENT_ID`, and `<SOURCE>_MAX_RETRIES` / `<SOURCE>_MIN_INTERVAL` for `OPENALEX`, `CROSSREF`, `OPENLIBRARY`, `LOC`, `ORCID`, `ROR`, `WIKIDATA`, and `WORLDBANK` |
 | Project config | `[tool.citefinder]` in `pyproject.toml`, or `citefinder.toml` |
 | User config | `~/.config/citefinder/config.toml` |
 | Built-in default | `~/.cache/citefinder/` for lookups, none for `verify` and `build-bib` (they stop and ask for a cache directory), 3 retries, and each source's own pacing (see [Rate limits and retries](#rate-limits-and-retries)) |
@@ -139,7 +148,13 @@ so it doesn't land in cache keys, logs, or referer headers.
 
 ```bash
 uv add citefinder
+uv run citefinder install --local     # the Claude Code skill stub, vendored in this repo's .claude/
 ```
+
+Commands in this README are written `uv run citefinder ...`, for citefinder as a
+dependency of the current repo. To install it once for every repo instead, use
+`uv tool install citefinder`, then `citefinder install` (stub into `~/.claude/`)
+and plain `citefinder ...` commands.
 
 Or for development:
 
@@ -449,6 +464,7 @@ from citefinder import (
     OrcidClient,
     RorClient,
     WikidataClient,
+    WorldBankClient,
     find_person,
     verify_orcid,
 )
@@ -479,6 +495,12 @@ RorClient(cache_path="ror.jsonl").match_affiliation(
 )
 WikidataClient(cache_path="wikidata.jsonl").lookup("Stanford University")
 
+# A World Bank document by its link, or candidates by report number or title
+wb = WorldBankClient(cache_path="worldbank.jsonl")
+wb.by_url("https://documents.worldbank.org/curated/en/589171637156811373")
+wb.search(report="WPS9852")
+wb.search("Lesotho poverty assessment", rows=5)
+
 # Profile links in canonical form; what does not parse comes back unchanged
 normalize("twitter", "@jane_doe")  # 'https://x.com/jane_doe'
 normalize("linkedin", "linkedin.com/in/jane-doe/?utm_source=share")
@@ -492,6 +514,8 @@ misplaced("website", "https://www.linkedin.com/in/jane-doe")  # 'linkedin'
 `RorClient.match_affiliation` uses ROR's affiliation matcher, which also parses a whole affiliation line; each `RorCandidate` carries the score, the matching type, and whether ROR `chosen` it. Anonymous requests are paced at one per six seconds (ROR allows 50 in five minutes); a client id from ROR, passed as `client_id` or set as `ROR_CLIENT_ID`, raises the limit and goes in a header, never a cache key. `WikidataClient.lookup` searches labels and aliases and reads each hit's website (P856), countries (P17), and ROR id (P6782), at most three requests. A label match is not identity for either: read the description, country, and website before taking a candidate.
 
 None of these sends a personal contact: ORCID asks for none, and ROR and Wikidata get the package's User-Agent.
+
+`WorldBankClient` searches the World Bank's Documents & Reports catalog (`search.worldbank.org/api/v3/wds`), anonymously and paced at one request a second. `by_guid` and `by_url` find the one document behind a `documents.worldbank.org/curated/en/<guid>/...` link (landing page, PDF, or text file) or a `.../documentdetail/<guid>/...` landing page; `search` takes title words, a report number (`repnb`, with spaces dropped, since the catalog writes `WPS9852`), or both, and returns candidates, since report titles repeat across series, languages, and volumes. Each `WbDocument` carries the title, report number, ISO date, type, series and series number (from `colti`), authors in the catalog's `Family, Given` form, the owning unit, DOIs, and the landing, PDF, and text links. `authors` is empty when the catalog records none, and the owning unit is reported beside it; the client never invents a corporate author. The record is the bank's metadata, not the title page: use it for what the document is silent on, and trust the document where the two disagree. `parse_wds` flattens a decoded answer without the network. No `fl` field list is sent, because with one the API leaves `authors` out; each page is trimmed to the fields read before it is cached, and an empty result is cached like a 404.
 
 ### Bib ↔ table
 
@@ -509,80 +533,84 @@ new_bib = table_to_bib(df)  # back to .bib, null cells skipped
 ## CLI usage
 
 ```bash
-citefinder --version                                     # installed version (also -V)
+uv run citefinder --version                                     # installed version (also -V)
 
 # OpenAlex (default)
-citefinder doi 10.48550/arXiv.2410.21554 --mailto you@example.com
-citefinder search "Backstabber's Knife Collection" --rows 3
+uv run citefinder doi 10.48550/arXiv.2410.21554 --mailto you@example.com
+uv run citefinder search "Backstabber's Knife Collection" --rows 3
 
 # OpenAlex author profiles
-citefinder author A5012345678                            # summary fields, by author ID (bare or URL)
-citefinder author 0000-0002-1825-0097                    # ...or by ORCID
-citefinder author A5012345678 --raw                      # the whole OpenAlex record
-citefinder authors-from-cache data/citefinder/paper/openalex/openalex.jsonl  # every author on a run's works, as TSV
-citefinder authors-from-cache data/citefinder/paper/openalex/openalex.jsonl --same-names  # pairs of IDs whose names match in full
-citefinder author-fragments A5012345678                  # other profiles that may be this author, each assessed
-citefinder author-fragments A5012345678 --all            # ...listing the `different` and `unchecked` ones too
-citefinder author-fragments A5012345678 --refresh        # ...refetching what the cache holds
+uv run citefinder author A5012345678                            # summary fields, by author ID (bare or URL)
+uv run citefinder author 0000-0002-1825-0097                    # ...or by ORCID
+uv run citefinder author A5012345678 --raw                      # the whole OpenAlex record
+uv run citefinder authors-from-cache data/citefinder/paper/openalex/openalex.jsonl  # every author on a run's works, as TSV
+uv run citefinder authors-from-cache data/citefinder/paper/openalex/openalex.jsonl --same-names  # pairs of IDs whose names match in full
+uv run citefinder author-fragments A5012345678                  # other profiles that may be this author, each assessed
+uv run citefinder author-fragments A5012345678 --all            # ...listing the `different` and `unchecked` ones too
+uv run citefinder author-fragments A5012345678 --refresh        # ...refetching what the cache holds
 
 # People and organizations
-citefinder orcid 0000-0002-1825-0097 --name "Josiah Carberry"   # iD, record, and name check
-citefinder orcid 0000-0002-1825-0097 --offline           # check digit only, no request
-citefinder person "Jane Doe"                             # OpenAlex profiles under the name
-citefinder person "Jane Doe" --institution "Example University" --since 2022 --coauthor-of "John Roe"
-citefinder ror "Stanford University"                     # ROR affiliation matching
-citefinder ror "Dept. of Physics, Stanford University, Stanford, CA"   # ...a whole affiliation line
-citefinder wikidata "Stanford University"                # Wikidata items with website, country, ROR id
+uv run citefinder orcid 0000-0002-1825-0097 --name "Josiah Carberry"   # iD, record, and name check
+uv run citefinder orcid 0000-0002-1825-0097 --offline           # check digit only, no request
+uv run citefinder person "Jane Doe"                             # OpenAlex profiles under the name
+uv run citefinder person "Jane Doe" --institution "Example University" --since 2022 --coauthor-of "John Roe"
+uv run citefinder ror "Stanford University"                     # ROR affiliation matching
+uv run citefinder ror "Dept. of Physics, Stanford University, Stanford, CA"   # ...a whole affiliation line
+uv run citefinder wikidata "Stanford University"                # Wikidata items with website, country, ROR id
+uv run citefinder worldbank --guid "https://documents.worldbank.org/curated/en/589171637156811373"   # a World Bank document by link
+uv run citefinder worldbank --report WPS9852                    # ...by report number
+uv run citefinder worldbank "Lesotho poverty assessment" --rows 5 --json   # ...candidates by title words
 
 # Crossref
-citefinder crossref doi 10.1126/science.aap9559 --mailto you@example.com
-citefinder crossref search "Wolfowicz hate speech meta-analysis" --rows 3
-citefinder crossref chapter 10.1017/9781108890960 5
+uv run citefinder crossref doi 10.1126/science.aap9559 --mailto you@example.com
+uv run citefinder crossref search "Wolfowicz hate speech meta-analysis" --rows 3
+uv run citefinder crossref chapter 10.1017/9781108890960 5
 
 # .bib verification
-citefinder verify refs.bib                               # full pipeline (defaults to OpenAlex)
-citefinder verify refs.bib --source crossref             # ...or against Crossref
-citefinder verify refs.bib --out path/to/output/dir/     # custom output directory
-citefinder verify refs.bib --no-fallback                 # skip the shared cache; read only this run's
-citefinder verify refs.bib --books                       # + check @book/@inbook/@incollection by ISBN
+uv run citefinder verify refs.bib                               # full pipeline (defaults to OpenAlex)
+uv run citefinder verify refs.bib --source crossref             # ...or against Crossref
+uv run citefinder verify refs.bib --out path/to/output/dir/     # custom output directory
+uv run citefinder verify refs.bib --no-fallback                 # skip the shared cache; read only this run's
+uv run citefinder verify refs.bib --books                       # + check @book/@inbook/@incollection by ISBN
 
 # .bib from cached records (no network; see docs/build-bib.md)
-citefinder build-bib paper/refs.bib                      # DOIs from <cache-dir>/paper/dois.txt
-citefinder build-bib paper/refs.bib --strict             # fail, writing nothing, on any guessed field
-citefinder build-bib paper/refs.bib --dois dois.txt --overrides fixes.toml
+uv run citefinder build-bib paper/refs.bib                      # DOIs from <cache-dir>/paper/dois.txt
+uv run citefinder build-bib paper/refs.bib --strict             # fail, writing nothing, on any guessed field
+uv run citefinder build-bib paper/refs.bib --dois dois.txt --overrides fixes.toml
 
 # Books by ISBN: Open Library, then the Library of Congress
-citefinder isbn 978-0-374-61932-9                        # merged record, each field with its source
-citefinder isbn 9780374619329 --no-loc                   # stop at Open Library
+uv run citefinder isbn 978-0-374-61932-9                        # merged record, each field with its source
+uv run citefinder isbn 9780374619329 --no-loc                   # stop at Open Library
 
 # .bib ↔ table
-citefinder bib-to-table refs.bib                            # wide polars table to terminal
-citefinder bib-to-table refs.bib --csv > refs.csv           # ...or CSV to stdout
-citefinder bib-to-table refs.bib --fields title,year,doi    # subset of columns
-citefinder table-to-bib refs.csv                            # CSV back to .bib on stdout
-citefinder table-to-bib refs.csv --out refs.regen.bib       # ...or to a file
+uv run citefinder bib-to-table refs.bib                            # wide polars table to terminal
+uv run citefinder bib-to-table refs.bib --csv > refs.csv           # ...or CSV to stdout
+uv run citefinder bib-to-table refs.bib --fields title,year,doi    # subset of columns
+uv run citefinder table-to-bib refs.csv                            # CSV back to .bib on stdout
+uv run citefinder table-to-bib refs.csv --out refs.regen.bib       # ...or to a file
 
 # Rate limits (see "Rate limits and retries" above)
-citefinder ratelimit                                        # quota the last request saw; asks only if none
-citefinder ratelimit --refresh                              # take a reading now (zero credits on OpenAlex)
-citefinder ratelimit --source crossref                      # ...for Crossref instead
+uv run citefinder ratelimit                                        # quota the last request saw; asks only if none
+uv run citefinder ratelimit --refresh                              # take a reading now (zero credits on OpenAlex)
+uv run citefinder ratelimit --source crossref                      # ...for Crossref instead
 
 # Configuration (see "Configuration" above)
-citefinder config                                           # resolved settings, their sources, and cache paths
-citefinder drift data/citefinder/paper/openalex/openalex.jsonl  # keys the cached records carry that citefinder.models lacks
+uv run citefinder config                                           # resolved settings, their sources, and cache paths
+uv run citefinder drift data/citefinder/paper/openalex/openalex.jsonl  # keys the cached records carry that citefinder.models lacks
 
 # Cache maintenance (see "Cache maintenance" below)
-citefinder cache stats                                      # what every cache under cache_dir holds
-citefinder cache merge                                      # dry run: consolidate into <cache-dir>/<source>.jsonl
-citefinder cache merge --write                              # ...and apply it
-citefinder cache compact data/citefinder/openalex.jsonl     # dedupe one file to a line per key
+uv run citefinder cache stats                                      # what every cache under cache_dir holds
+uv run citefinder cache merge                                      # dry run: consolidate into <cache-dir>/<source>.jsonl
+uv run citefinder cache merge --write                              # ...and apply it
+uv run citefinder cache compact data/citefinder/openalex.jsonl     # dedupe one file to a line per key
 
 # Claude Code skill (see "Claude Code skill" below)
-citefinder skill                                            # print the skill body
-citefinder doc --list                                       # reference docs the body loads
-citefinder install                                          # stub into ~/.claude/
-citefinder install --local                                  # ...or the current repo
-citefinder install --check                                  # status table; exits 1 unless ok
+uv run citefinder skill                                            # print the skill body
+uv run citefinder doc --list                                       # reference docs the body loads
+uv run citefinder install                                          # stub into ~/.claude/
+uv run citefinder install --local                                  # ...or the current repo
+uv run citefinder install --check                                  # status table; exits 1 unless ok
+uv run citefinder uninstall --local                                # dry run: list the generated files it would remove
 ```
 
 `verify` walks each entry: if a `doi` field is present it resolves the DOI; otherwise it searches: Crossref by author + title + year, OpenAlex (the default source) by title alone, with the author and year checked against each hit. Each result is checked against four signals (title, year, first-author surname, container) and bucketed by status. Output goes to `<cache_dir>/<bib-dir>[-<bib-stem>]/<source>/`: a `<source>.jsonl` cache and a structured `results.json`. There is no default cache directory for a bib file, so set one (see [Configuration](#configuration)) or pass `--out`. `<bib-dir>` is the name of the directory holding the `.bib`, and the `-<bib-stem>` suffix is added for any file not named `refs.bib`, so `paper/refs.bib` lands in `paper/` and `paper/extra.bib` in `paper-extra/`. Two bib files can still resolve to one folder under one root (`a/paper/refs.bib` and `b/paper/refs.bib`), and nothing detects it: they would share one `results.json`, DOI list, overrides, and provenance. Give each its own `--cache-dir`, or `--out` for a `verify` report alone. Re-running is cheap — every cache hit is served from disk.
@@ -606,6 +634,8 @@ With `--books`, a book entry that has an `isbn` and no `doi` is checked against 
 
 `orcid` prints the iD's `verdict`, a `detail`, its `url`, and the record's public `names`, and exits 1 on `bad-checksum`, `not-found`, `name-mismatch`, or `error`; `--offline` stops after the check digit and writes nothing. `person` prints the name search's candidates as JSON (ORCID, last known institutions, works count, `name_match`, `display_name_match`, `institution_match`, and for the first `--max-candidates`, default 5, topics, `recent` works, and `shared_works` per `--coauthor-of` name), with a summary on stderr saying what it left out. `ror` prints the `chosen` ROR id (null when ROR chose none) and the ranked `candidates`; `wikidata` prints the hits with how each matched. Both exit 1 when nothing matches. All four cache what they fetch under `<cache_dir>/<source>.jsonl` (`orcid`, `openalex`, `ror`, `wikidata`), and none merges or writes a choice back.
 
+`worldbank` prints each document's title, report number, type, date, series, volume (when there are several), authors (`none recorded` when the catalog has none), owning unit, DOIs, guid, and links; `--json` prints the `query`, the catalog's `total`, and the parsed `documents`. `--guid` takes a guid or a curated link and cannot be combined with TERMS, `--report`, or `--rows`. It exits 1 when nothing matches, and with `--offline` (answer from the cache only) when the request is not cached; `--refresh` asks again. It caches under `<cache_dir>/worldbank.jsonl`.
+
 `bib-to-table` and `table-to-bib` are inverses: the first turns a `.bib` into a wide table (terminal view by default, `--csv` for piping), the second reads such a CSV back into a `.bib`. Useful for spreadsheet-style review or bulk edits before regenerating the file. The round-trip is lossless on data; within-entry field order and source-file formatting are not preserved. Input that cannot round-trip — a bib field named `key` or `entry_type`, a cell with unbalanced braces — is refused with an error and exit 1 rather than written out with data silently lost.
 
 `build-bib` writes the `.bib` and, under the cache root in the directory `verify` uses for that bib, a `provenance.jsonl` with one line per entry: every field, where it came from, and whether it was copied, normalized, inferred, or overridden. It ends by listing each inferred field with its reason. A fix goes in `overrides.toml` in that directory, keyed by DOI with a `field`, a `value`, and a `reason`, and the field is labeled `override` on the next build. The build reads only cached lookups: a DOI that was never looked up is an error naming the command to run.
@@ -615,7 +645,7 @@ With `--books`, a book entry that has an `isbn` and no `doi` is checked against 
 - `--cache PATH` — JSONL cache path. Defaults to `<cache_dir>/<source>.jsonl`
   for the source the command asks: `openalex.jsonl` for the top-level
   lookups and `person`, `crossref.jsonl` for the `crossref` subcommands, and
-  `orcid.jsonl`, `ror.jsonl`, and `wikidata.jsonl` for those commands, with
+  `orcid.jsonl`, `ror.jsonl`, `wikidata.jsonl`, and `worldbank.jsonl` for those commands, with
   `cache_dir` falling back to `~/.cache/citefinder/`. Separate files so
   sources don't mix. Overrides `--cache-dir`.
 - `--cache-dir DIR` — Directory the cache path derives from; for `verify`,
@@ -626,7 +656,8 @@ With `--books`, a book entry that has an `isbn` and no `doi` is checked against 
   config. `verify` and `build-bib` require one of these. For per-project caches, set it once in the project config rather
   than passing a flag on every command — see
   [Configuration](#configuration).
-- `--rows N` *(`search`, `crossref search`, `person`, `ror`, `wikidata`)* —
+- `--rows N` *(`search`, `crossref search`, `person`, `ror`, `wikidata`,
+  `worldbank`)* —
   Number of results to return or candidates to read. The default differs by
   command; see its `--help`.
 - `--mailto EMAIL` — Contact address for the source. It puts a Crossref
@@ -650,7 +681,8 @@ With `--books`, a book entry that has an `isbn` and no `doi` is checked against 
 - `--min-interval SECONDS` — Minimum gap between consecutive requests.
   Default `0.1` for OpenAlex; for Crossref `1.0`, or `0.34` with a `mailto`
   set; `1.0` for Open Library and the Library of Congress; `0.25` for ORCID;
-  `6.0` for ROR, or `0.2` with a client id; `0.5` for Wikidata. Also
+  `6.0` for ROR, or `0.2` with a client id; `0.5` for Wikidata; `1.0` for the
+  World Bank catalog. Also
   `OPENALEX_MIN_INTERVAL` / `CROSSREF_MIN_INTERVAL` in the env or
   `min_interval` in `config.toml`.
   `verify` reads the variables for whichever `--source` it runs against.
@@ -670,27 +702,40 @@ the [Agent Skills specification](https://agentskills.io/specification): a
 instructions are printed on demand:
 
 ```bash
-citefinder skill                              # the full skill body, from the installed package
-citefinder skill use-citefinder               # ...the same, by name
-citefinder skill --list                       # the skill bodies this package ships
-citefinder doc --list                         # reference docs the body loads mid-step
-citefinder doc use-citefinder/given-names     # ...printed the same way
+uv run citefinder skill                              # the full skill body, from the installed package
+uv run citefinder skill use-citefinder               # ...the same, by name
+uv run citefinder skill --list                       # the skill bodies this package ships
+uv run citefinder doc --list                         # reference docs the body loads mid-step
+uv run citefinder doc use-citefinder/given-names     # ...printed the same way
 ```
 
 The packaging, stub rendering, and drift check come from
 [pkgskills](https://pypi.org/project/pkgskills/); `citefinder/host.py` declares
 what citefinder ships.
 
-`citefinder install` materializes only a ~1.7 KB **stub** into a `.claude/`
+`uv run citefinder install --local` materializes only a ~1.7 KB **stub** into a `.claude/`
 tree — the skill's frontmatter (the `description` triggers Claude Code matches
-on, which have to be readable off disk) plus a pointer to `citefinder skill use-citefinder`:
+on, which have to be readable off disk) plus a pointer to `uv run citefinder skill use-citefinder`:
 
 ```bash
-citefinder install                  # ~/.claude/ — serves every repo
-citefinder install --local          # <repo>/.claude/ — vendored per repo
-citefinder install --check          # one status row per stub (exits 1 unless ok)
-citefinder install --force          # overwrite a file citefinder didn't generate
+uv run citefinder install --local          # <repo>/.claude/ — vendored per repo
+uv run citefinder install --check --local  # one status row per stub (exits 1 unless ok)
+uv run citefinder install --force --local  # overwrite a file citefinder didn't generate
+uv run citefinder uninstall --local        # list the generated files it would remove (exits 1)
+uv run citefinder uninstall --local --yes  # ...and remove them
 ```
+
+The stub runs `uv run citefinder ...`, so the repo carrying it must depend on
+citefinder (`uv add citefinder`), or the command fails in a fresh clone.
+`install --local` warns when the repo does not require it, and `--check` notes
+it without failing.
+
+`uninstall` deletes only files citefinder generated, and names anything else it
+finds at a path without touching it.
+
+To serve every repo from one install instead, run `uv tool install citefinder`
+and then `citefinder install`, which writes the stub into `~/.claude/`; `--check`,
+`--force`, and `uninstall` work the same there, without `--local`.
 
 Because the body is fetched rather than copied, the instructions an agent reads
 always come from the version of citefinder that is actually installed: with no
@@ -701,11 +746,11 @@ rendered for:
 
 ```yaml
 metadata:
-  version: "1.2.0"
+  version: "1.7.0"
   pkgskills-host: "citefinder"
-  pkgskills-host-version: "0.14.1"
-  pkgskills-version: "0.6.3"
-  pkgskills-mode: "global"
+  pkgskills-host-version: "0.17.0"
+  pkgskills-version: "0.8.0"
+  pkgskills-mode: "local"
   pkgskills-note: "generated; install overwrites edits"
 ```
 
@@ -717,12 +762,11 @@ and exits non-zero unless every row is `ok`:
 
 ```bash
 uv add -U citefinder          # or: uv tool upgrade citefinder
-citefinder install --check
-citefinder install            # re-materialize if it reports drift
+uv run citefinder install --check --local
+uv run citefinder install --local    # re-materialize if it reports drift
 ```
 
-Add `--local` to both commands when the stub is vendored in a repo. A file at
-the target path that citefinder did not generate (no stamp) is never
+A file at the target path that citefinder did not generate (no stamp) is never
 overwritten without `--force`, so a hand-authored skill of the same name is
 safe. For a stub an older release wrote, `install --force` replaces one
 reported as `foreign` and a plain `install` refreshes one reported as
@@ -759,12 +803,12 @@ lookup and no `verify` run consolidates as a side effect — so a misdirected ro
 is never laundered into the shared cache by routine use.
 
 ```bash
-citefinder cache stats                                   # inventory every cache under cache_dir
-citefinder cache merge                                   # dry run
-citefinder cache merge --write                           # rewrite <cache-dir>/<source>.jsonl
-citefinder cache merge --write --keep-records            # ...never letting a 404 replace a record
-citefinder cache merge --extra ~/backup/openalex.jsonl   # fold in a file from elsewhere
-citefinder cache compact data/citefinder/openalex.jsonl  # dedupe one file, in place
+uv run citefinder cache stats                                   # inventory every cache under cache_dir
+uv run citefinder cache merge                                   # dry run
+uv run citefinder cache merge --write                           # rewrite <cache-dir>/<source>.jsonl
+uv run citefinder cache merge --write --keep-records            # ...never letting a 404 replace a record
+uv run citefinder cache merge --extra ~/backup/openalex.jsonl   # fold in a file from elsewhere
+uv run citefinder cache compact data/citefinder/openalex.jsonl  # dedupe one file, in place
 ```
 
 How a merge decides:

@@ -26,13 +26,14 @@ citefinder/
 ├── person.py           # find_person: OpenAlex profiles under a name
 ├── ror.py              # RorClient (affiliation matcher)
 ├── wikidata.py         # WikidataClient
+├── worldbank.py        # WorldBankClient (Documents & Reports catalog), parse_wds
 ├── host.py             # pkgskills Host declaration
 ├── prompts/
 │   ├── __init__.py     # package-data marker
 │   └── skills/use-citefinder/
 │       ├── SKILL.md    # canonical `use-citefinder` skill body
 │       └── references/ # docs loaded with `citefinder doc use-citefinder/<name>`
-└── cli.py              # Typer CLI: doi, isbn, search, author, authors-from-cache (--same-names), author-fragments, orcid, person, ror, wikidata, ratelimit, bib-to-table, table-to-bib, verify (--books), build-bib (--strict), drift, config, crossref (doi, search, chapter) and cache (stats, merge, compact) subcommands; skill, doc, install mounted from pkgskills
+└── cli.py              # Typer CLI: doi, isbn, search, author, authors-from-cache (--same-names), author-fragments, orcid, person, ror, wikidata, worldbank, ratelimit, bib-to-table, table-to-bib, verify (--books), build-bib (--strict), drift, config, crossref (doi, search, chapter) and cache (stats, merge, compact) subcommands; skill, doc, install, uninstall mounted from pkgskills
 ```
 
 `.claude/skills/use-citefinder/SKILL.md` is a generated stub: edit the skill
@@ -62,16 +63,22 @@ back over a person's own data; keep it stdlib-only with no package imports.
 only. Its name verdicts judge the family name and reuse
 `fragments.match_names`; the rule that an other name on the record can make
 `ok` came from a live run recorded in the plan's Log, so change a rule with
-real records, not by feel. The ORCID, ROR, and Wikidata clients send no
-`mailto`; ROR's `client_id` is a credential like `api_key` (`CREDENTIAL_KEYS`
+real records, not by feel. The ORCID, ROR, Wikidata, and World Bank clients
+send no `mailto`; ROR's `client_id` is a credential like `api_key` (`CREDENTIAL_KEYS`
 in `config.py`).
+
+`worldbank.py` (plan
+[`028-world-bank-documents`](../.planners/plans/028-world-bank-documents/plan.md))
+follows the same rule: a title search returns candidates, and only a guid or
+a curated link identifies a document. It sends no `fl` field list, since the
+API then drops `authors`; it trims each page itself before caching.
 
 ## Configuration
 
 The CLI reads a project config (`citefinder.toml` or `[tool.citefinder]`) and a
 user config; precedence and keys are in the README's
 [Configuration](../README.md#configuration) section, kept there, not here.
-`citefinder config` prints resolved values with their sources.
+`uv run citefinder config` prints resolved values with their sources.
 
 - Config files are CLI-only: `_load_configs` in `cli.py` populates the env
   names at CLI import. The library never loads a config file; callers pass
