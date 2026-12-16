@@ -24,10 +24,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `WbDocument`, and `parse_wds` for the same in Python
 - The `use-citefinder` skill covers World Bank documents, including how to
   read a match
+- `citefinder uninstall [--local] [--yes]` removes the skill stub citefinder
+  generated, and nothing else; without `--yes` it lists what it would remove
 
 ### Changed
 
 - Docs: README and the skill-packaging rule lead with the per-repo setup (`uv add citefinder`, `uv run citefinder install --local`); the global install is an aside
+- Requires pkgskills 0.8.0 or later. `install --local` now warns, and
+  `install --check` notes, when the repo carrying the stub does not depend on
+  citefinder
+- Dependencies: typer 0.29 (which now requires pydantic) and polars 2.2
 
 ## [0.16.0] - 2026-12-14
 
