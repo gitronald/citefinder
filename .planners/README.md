@@ -2,8 +2,8 @@
 
 | # | Plan | Status | Concluded | PR |
 |---|---|---|---|---|
-| 028 | [World Bank documents catalog client](plans/028-world-bank-documents/plan.md) | implemented | — | [#110](https://github.com/gitronald/citefinder/pull/110) |
 | 026 | [Rethink where citefinder stores caches, reports, and build files](plans/026-data-storage-layout/plan.md) | draft | — | — |
+| 028 | [World Bank documents catalog client](plans/028-world-bank-documents/plan.md) | done | 2026-12-15 16:07 PT | [#110](https://github.com/gitronald/citefinder/pull/110) |
 | 027 | [List a work's open-access locations from its OpenAlex record](plans/027-oa-locations/plan.md) | done | 2026-12-14 13:34 PT | [#107](https://github.com/gitronald/citefinder/pull/107) |
 | 025 | [Fix the findings from the package review](plans/025-package-review-fixes/plan.md) | done | 2026-12-09 14:22 PT | [#104](https://github.com/gitronald/citefinder/pull/104) |
 | 024 | [Add identifier, person, and organization lookups](plans/024-person-and-organization-lookups/plan.md) | done | 2026-12-09 09:27 PT | [#103](https://github.com/gitronald/citefinder/pull/103) |

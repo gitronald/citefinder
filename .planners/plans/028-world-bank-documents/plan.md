@@ -1,10 +1,10 @@
 ---
 id: 28
 slug: world-bank-documents
-status: implemented
+status: done
 branch: feature/028-world-bank-documents
 created: 2026-12-15T09:06:58-08:00
-concluded:
+concluded: 2026-12-15T16:07:59-08:00
 pr: https://github.com/gitronald/citefinder/pull/110
 ---
 
@@ -136,3 +136,10 @@ Checked by hand on 2026-12-15:
 - **2026-12-15T14:59:28-08:00** — Implemented: 5 commits ahead of `dev`.
 - **2026-12-15T16:08:13-08:00** — Review gate run (medium) on PR #110; one fix commit, cdc38a5.
   - Review follow-up: raised 6. Actioned: document links of the documentdetail landing-page form were refused by guid_from, by_url, and --guid; the link pattern now takes both forms, with test_guid_from and the by_url test covering it and the help, README, skill, and changelog updated. Also simplified WorldBankClient's min_interval to a plain default, as WikidataClient has. Conscious no-ops: the offline branch repeating _get's cache-hit logic (one client has an offline mode), the CLI's early guid check (exits 2 before a cache file is made), _dois splitting on semicolons and commas (the catalog's DOIs are 10.1596), and --offline winning over --refresh. Checks after the fix: ruff check, ruff format --check, pyrefly, and pytest pass; 1169 tests, coverage 98.76%.
+
+## Retrospective
+
+- The hand-run of the API before fixing the parser paid off: it caught three shapes the spec had wrong or missed (`dois` as a plain string, the `guid=` filter returning one document, `repnb` failing on a space), all now pinned by recorded fixtures.
+- Shipped as specified: search, report filter, guid and link lookups, the command, cache routing, and docs. The one addition was `--offline`, which needed a small cache-only path in the client.
+- The review found a gap in link parsing: only the `curated/` form was read, while the site's `documentdetail/` landing pages carry the same guid. A test listing every link shape a reference list carries would have caught it sooner.
+- Using the catalog inside `verify` and `build-bib` stays out of scope until the command has been run on real reference lists.
