@@ -610,6 +610,7 @@ uv run citefinder doc --list                                       # reference d
 uv run citefinder install                                          # stub into ~/.claude/
 uv run citefinder install --local                                  # ...or the current repo
 uv run citefinder install --check                                  # status table; exits 1 unless ok
+uv run citefinder uninstall --local                                # dry run: list the generated files it would remove
 ```
 
 `verify` walks each entry: if a `doi` field is present it resolves the DOI; otherwise it searches: Crossref by author + title + year, OpenAlex (the default source) by title alone, with the author and year checked against each hit. Each result is checked against four signals (title, year, first-author surname, container) and bucketed by status. Output goes to `<cache_dir>/<bib-dir>[-<bib-stem>]/<source>/`: a `<source>.jsonl` cache and a structured `results.json`. There is no default cache directory for a bib file, so set one (see [Configuration](#configuration)) or pass `--out`. `<bib-dir>` is the name of the directory holding the `.bib`, and the `-<bib-stem>` suffix is added for any file not named `refs.bib`, so `paper/refs.bib` lands in `paper/` and `paper/extra.bib` in `paper-extra/`. Two bib files can still resolve to one folder under one root (`a/paper/refs.bib` and `b/paper/refs.bib`), and nothing detects it: they would share one `results.json`, DOI list, overrides, and provenance. Give each its own `--cache-dir`, or `--out` for a `verify` report alone. Re-running is cheap — every cache hit is served from disk.
@@ -720,11 +721,21 @@ on, which have to be readable off disk) plus a pointer to `uv run citefinder ski
 uv run citefinder install --local          # <repo>/.claude/ — vendored per repo
 uv run citefinder install --check --local  # one status row per stub (exits 1 unless ok)
 uv run citefinder install --force --local  # overwrite a file citefinder didn't generate
+uv run citefinder uninstall --local        # list the generated files it would remove (exits 1)
+uv run citefinder uninstall --local --yes  # ...and remove them
 ```
 
+The stub runs `uv run citefinder ...`, so the repo carrying it must depend on
+citefinder (`uv add citefinder`), or the command fails in a fresh clone.
+`install --local` warns when the repo does not require it, and `--check` notes
+it without failing.
+
+`uninstall` deletes only files citefinder generated, and names anything else it
+finds at a path without touching it.
+
 To serve every repo from one install instead, run `uv tool install citefinder`
-and then `citefinder install`, which writes the stub into `~/.claude/`; `--check`
-and `--force` work the same there, without `--local`.
+and then `citefinder install`, which writes the stub into `~/.claude/`; `--check`,
+`--force`, and `uninstall` work the same there, without `--local`.
 
 Because the body is fetched rather than copied, the instructions an agent reads
 always come from the version of citefinder that is actually installed: with no
@@ -735,11 +746,11 @@ rendered for:
 
 ```yaml
 metadata:
-  version: "1.2.0"
+  version: "1.7.0"
   pkgskills-host: "citefinder"
-  pkgskills-host-version: "0.14.1"
-  pkgskills-version: "0.6.3"
-  pkgskills-mode: "global"
+  pkgskills-host-version: "0.16.1a0"
+  pkgskills-version: "0.8.0"
+  pkgskills-mode: "local"
   pkgskills-note: "generated; install overwrites edits"
 ```
 
