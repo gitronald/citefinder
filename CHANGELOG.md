@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-30
+
+### Changed
+
+- Maintenance only: the test and release workflows, the development tooling, and the
+  locked dependencies are brought up to date. The package's commands, Python API, and
+  requirements are unchanged.
+
 ## [0.17.0] - 2026-12-15
 
 ### Added

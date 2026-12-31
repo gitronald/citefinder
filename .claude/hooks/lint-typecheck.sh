@@ -17,15 +17,25 @@ set -u
 # main checkout. So walk up to the nearest project root. One exception: in a uv
 # workspace a member package has its own pyproject.toml, and stopping there
 # would lint only the member's subtree while the hook still passes. When the
-# git toplevel of the cwd (the worktree root inside a worktree) declares a
+# git toplevel of the start (the worktree root inside a worktree) declares a
 # [tool.uv.workspace], check from there instead. A nested project that is not a
 # workspace member keeps its own root. Fall back to CLAUDE_PROJECT_DIR when the
 # cwd is outside any project (a scratch directory).
-root=$PWD
+#
+# A submodule is another repo's code, and `uv run` there would install what it
+# declares and could run its build code. So from inside one, start at the folder
+# that holds it; the loop climbs out of nested submodules. Only a session opened
+# in the submodule itself can still check it, through CLAUDE_PROJECT_DIR, when
+# the containing repo has no project.
+start=$PWD
+while [ -n "$(git -C "$start" rev-parse --show-superproject-working-tree 2>/dev/null)" ]; do
+    start=$(dirname "$(git -C "$start" rev-parse --show-toplevel)")
+done
+root=$start
 while [ ! -f "$root/pyproject.toml" ] && [ "$root" != "/" ]; do
     root=$(dirname "$root")
 done
-top=$(git rev-parse --show-toplevel 2>/dev/null || true)
+top=$(git -C "$start" rev-parse --show-toplevel 2>/dev/null || true)
 if [ -n "$top" ] && grep -q '^\[tool\.uv\.workspace\]' "$top/pyproject.toml" 2>/dev/null; then
     root=$top
 fi
