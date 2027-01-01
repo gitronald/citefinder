@@ -1,8 +1,8 @@
 ---
 id: 29
 slug: europe-pmc-full-text
-status: draft
-branch:
+status: active
+branch: feature/029-europe-pmc-full-text
 created: 2027-01-01T13:02:56-08:00
 concluded:
 pr:
@@ -117,3 +117,11 @@ A sketch, so the report has something to measure against. It is not a design.
 
 The Log holds the answers to questions 1 to 6, the coverage measured on the
 sample, and a recommendation the owner can accept or reject.
+
+## Log
+
+- **2027-01-01T13:08:09-08:00** — Activated.
+  - Branch: `feature/029-europe-pmc-full-text`
+  - Base: `dev` at `f37abff`
+  - Worktree: `.worktrees/029-europe-pmc-full-text`
+  - PR: pending
