@@ -2,7 +2,7 @@
 
 | # | Plan | Status | Concluded | PR |
 |---|---|---|---|---|
-| 029 | [Look into a Europe PMC route to full text](plans/029-europe-pmc-full-text/plan.md) · [branch](https://github.com/gitronald/citefinder/blob/feature/029-europe-pmc-full-text/.planners/plans/029-europe-pmc-full-text/plan.md) | active | — | [#117](https://github.com/gitronald/citefinder/pull/117) |
+| 029 | [Look into a Europe PMC route to full text](plans/029-europe-pmc-full-text/plan.md) · [branch](https://github.com/gitronald/citefinder/blob/feature/029-europe-pmc-full-text/.planners/plans/029-europe-pmc-full-text/plan.md) | implemented | — | [#117](https://github.com/gitronald/citefinder/pull/117) |
 | 026 | [Rethink where citefinder stores caches, reports, and build files](plans/026-data-storage-layout/plan.md) | draft | — | — |
 | 028 | [World Bank documents catalog client](plans/028-world-bank-documents/plan.md) | done | 2026-12-15 16:07 PT | [#110](https://github.com/gitronald/citefinder/pull/110) |
 | 027 | [List a work's open-access locations from its OpenAlex record](plans/027-oa-locations/plan.md) | done | 2026-12-14 13:34 PT | [#107](https://github.com/gitronald/citefinder/pull/107) |
