@@ -2022,13 +2022,13 @@ def drift(cache: Path) -> None:
 
     Rows are grouped by the request host in their key into `crossref-work`,
     `crossref-search`, `openalex-work`, `openalex-search`, `openalex-author`,
-    and `openalex-author-search`. Each undeclared dotted path is printed with
-    the share of records carrying it, most common first.
+    `openalex-author-search`, and `pmc-metadata`. Each undeclared dotted path
+    is printed with the share of records carrying it, most common first.
     """
     _require_file(cache)
     drift_by_kind = cache_drift(read_records(cache))
     if not drift_by_kind:
-        typer.echo("no crossref or openalex records found")
+        typer.echo("no crossref, openalex, or pmc records found")
         return
     for kind, (count, paths) in sorted(drift_by_kind.items()):
         typer.echo(f"{kind} ({count} records): {len(paths)} undeclared paths")
