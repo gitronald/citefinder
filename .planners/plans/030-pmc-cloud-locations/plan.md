@@ -1,10 +1,10 @@
 ---
 id: 30
 slug: pmc-cloud-locations
-status: implemented
+status: done
 branch: feature/030-pmc-cloud-locations
 created: 2027-01-01T13:26:33-08:00
-concluded:
+concluded: 2027-01-01T13:48:10-08:00
 pr: https://github.com/gitronald/citefinder/pull/118
 ---
 
@@ -150,3 +150,11 @@ A module `citefinder/pmc.py`:
   - Review follow-up: `citefinder drift` checks `pmc-metadata` rows, but its help and its message for an empty result named only Crossref and OpenAlex. Fixed, with the test of that message updated first and seen to fail.
   - Conscious no-ops: the one-line XML namespace strip that `loc.py` also has as a private helper, since sharing it would tie two unrelated clients together; the `or ""` in the sort of `pmc_locations`, which the type checker needs because `OALocation.version` can be `None`; and the three version names written out twice in `pmc.py`.
   - Checks after the fix: ruff check and format, pyrefly (0 errors), and 1228 tests pass at 99% coverage.
+
+## Retrospective
+
+- The lookup was built as planned, and the live run matched every count in plan 029. Measuring coverage in the plan before gave this one an exact target to check against.
+- Decision 3 changed. Listing preprints as something to check before settling the rule paid off: the store has no flag for one, and the rule as first written would have called all 45 checked preprints published.
+- The preprint rule depends on the word `Preprint.` in the store's `citation` text. If NCBI changes that wording, preprints will be called published again with no error.
+- NCBI's retraction flag missed 1 of the 11 retracted articles checked, so the docs say that no mark does not prove an article stands.
+- Adding a source touches text that lists the sources by name. The review's one fix was such a place, so search for the names of existing sources when adding the next one.
