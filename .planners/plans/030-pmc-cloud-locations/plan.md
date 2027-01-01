@@ -146,3 +146,7 @@ A module `citefinder/pmc.py`:
   - The skill's description lost two example phrases, because it has a limit of 1024 characters.
 - **2027-01-01T13:38:50-08:00** — Checks at `acb7ffe`, level with `dev`: ruff check and format, pyrefly (0 errors), and 1228 tests pass. Coverage is 99% overall and 100% for `pmc.py`.
 - **2027-01-01T13:38:52-08:00** — Implemented: 4 commits ahead of `dev`.
+- **2027-01-01T13:48:11-08:00** — Review gate on PR #118 at medium level: one correctness reviewer and one simplification reviewer. No bugs found.
+  - Review follow-up: `citefinder drift` checks `pmc-metadata` rows, but its help and its message for an empty result named only Crossref and OpenAlex. Fixed, with the test of that message updated first and seen to fail.
+  - Conscious no-ops: the one-line XML namespace strip that `loc.py` also has as a private helper, since sharing it would tie two unrelated clients together; the `or ""` in the sort of `pmc_locations`, which the type checker needs because `OALocation.version` can be `None`; and the three version names written out twice in `pmc.py`.
+  - Checks after the fix: ruff check and format, pyrefly (0 errors), and 1228 tests pass at 99% coverage.
