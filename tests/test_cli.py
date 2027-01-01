@@ -180,7 +180,7 @@ def test_drift_with_no_modelled_records_says_so(tmp_path: Path) -> None:
     cache.write_text("", encoding="utf-8")
     result = runner.invoke(app, ["drift", str(cache)])
     assert result.exit_code == 0, result.output
-    assert result.output.strip() == "no crossref or openalex records found"
+    assert result.output.strip() == "no crossref, openalex, or pmc records found"
 
 
 def test_drift_rejects_a_missing_file(tmp_path: Path) -> None:

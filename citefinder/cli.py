@@ -106,6 +106,7 @@ from citefinder.person import (
     PersonReport,
     find_person,
 )
+from citefinder.pmc import PmcClient, PmcVersion, normalize_pmcid, pmc_locations
 from citefinder.ror import ROR_CLIENT_MIN_INTERVAL, ROR_MIN_INTERVAL, RorClient
 from citefinder.verify import Result, Source, verify_entry
 from citefinder.wikidata import WIKIDATA_MIN_INTERVAL, WikidataClient
@@ -395,6 +396,9 @@ WikidataMaxRetriesOption, WikidataMinIntervalOption = _pacing_options(
 )
 WorldBankMaxRetriesOption, WorldBankMinIntervalOption = _pacing_options(
     "worldbank", str(WORLDBANK_MIN_INTERVAL)
+)
+PmcMaxRetriesOption, PmcMinIntervalOption = _pacing_options(
+    "pmc", _MIN_INTERVAL_DEFAULT
 )
 NoLocOption = typer.Option(
     False,
@@ -1448,6 +1452,85 @@ def worldbank_cmd(
             typer.echo(line)
 
 
+def _pmc_lines(version: PmcVersion) -> list[str]:
+    """One version as indented `label  value` lines under its id."""
+    rows: list[tuple[str, str | None]] = [
+        ("title", version.title),
+        ("citation", version.citation),
+        ("license", version.license or "none recorded"),
+        ("pdf", version.pdf_url),
+        ("xml", version.xml_url),
+        ("text", version.text_url),
+    ]
+    retracted = ", RETRACTED" if version.retracted else ""
+    lines = [f"{version.pmcid}.{version.number}: {version.version}{retracted}"]
+    lines += [f"   {label:<8} {value}" for label, value in rows if value]
+    return lines
+
+
+@app.command("pmc")
+def pmc_cmd(
+    article: str = typer.Argument(
+        ...,
+        metavar="PMCID",
+        help="A PMCID such as PMC12710897, or the article's link at PubMed "
+        "Central or Europe PMC.",
+    ),
+    as_json: bool = typer.Option(
+        False, "--json", help="Print the versions and their locations as JSON."
+    ),
+    refresh: bool = typer.Option(
+        False, "--refresh", help="Ask the store again in place of the cached answer."
+    ),
+    cache: Path | None = typer.Option(
+        None, "--cache", help=_CACHE_HELP.format(source="pmc")
+    ),
+    cache_dir: Path | None = CacheDirOption,
+    max_retries: int | None = PmcMaxRetriesOption,
+    min_interval: float | None = PmcMinIntervalOption,
+) -> None:
+    """Find an article's full-text files in NCBI's PMC Cloud Service.
+
+    Prints each version the store holds: whether it is the published article,
+    an accepted manuscript, or a submitted preprint; whether it is retracted;
+    its license; and the addresses of its PDF, XML, and plain text. `--json`
+    prints the `pmcid`, the `versions`, and the PDF and XML `locations`, best
+    first. No full text is fetched.
+
+    These addresses are for programs. A link to PubMed Central's website is
+    for a person in a browser, and NCBI forbids systematic download from it.
+    Exits 1 when the store lacks the article, as it does most of those whose
+    only open copy is a PubMed Central page.
+    """
+    pmcid = normalize_pmcid(article)
+    if pmcid is None:
+        typer.echo(f"Error: not a PMCID or a PubMed Central link: {article}", err=True)
+        raise typer.Exit(code=2)
+    client = PmcClient(
+        cache_path=_cache_path("pmc", cache, cache_dir),
+        **_client_kwargs(max_retries, min_interval),
+    )
+    with _report_errors(requests.RequestException, ValueError):
+        versions = client.versions(pmcid, refresh=refresh)
+    if not versions:
+        typer.echo(f"not in the PMC Cloud Service: {pmcid}", err=True)
+        raise typer.Exit(code=1)
+    if as_json:
+        _emit(
+            {
+                "pmcid": pmcid,
+                "versions": [v.as_dict() for v in versions],
+                "locations": [asdict(loc) for loc in pmc_locations(versions)],
+            }
+        )
+        return
+    for number, version in enumerate(versions):
+        if number:
+            typer.echo("")
+        for line in _pmc_lines(version):
+            typer.echo(line)
+
+
 def _age(seconds: float) -> str:
     """A rough age for a snapshot."""
     if seconds < 0:
@@ -1913,6 +1996,8 @@ _SETTING_DEFAULTS = {
     "WIKIDATA_MIN_INTERVAL": str(WIKIDATA_MIN_INTERVAL),
     "WORLDBANK_MAX_RETRIES": str(DEFAULT_MAX_RETRIES),
     "WORLDBANK_MIN_INTERVAL": str(WORLDBANK_MIN_INTERVAL),
+    "PMC_MAX_RETRIES": str(DEFAULT_MAX_RETRIES),
+    "PMC_MIN_INTERVAL": _MIN_INTERVAL_DEFAULT,
 }
 
 
@@ -1937,13 +2022,13 @@ def drift(cache: Path) -> None:
 
     Rows are grouped by the request host in their key into `crossref-work`,
     `crossref-search`, `openalex-work`, `openalex-search`, `openalex-author`,
-    and `openalex-author-search`. Each undeclared dotted path is printed with
-    the share of records carrying it, most common first.
+    `openalex-author-search`, and `pmc-metadata`. Each undeclared dotted path
+    is printed with the share of records carrying it, most common first.
     """
     _require_file(cache)
     drift_by_kind = cache_drift(read_records(cache))
     if not drift_by_kind:
-        typer.echo("no crossref or openalex records found")
+        typer.echo("no crossref, openalex, or pmc records found")
         return
     for kind, (count, paths) in sorted(drift_by_kind.items()):
         typer.echo(f"{kind} ({count} records): {len(paths)} undeclared paths")

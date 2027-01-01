@@ -44,6 +44,7 @@ from citefinder.openalex import (
 from citefinder.openlibrary import OpenLibraryClient, normalize_isbn
 from citefinder.orcid import OrcidCheck, OrcidClient, OrcidVerdict, verify_orcid
 from citefinder.person import PersonReport, find_person
+from citefinder.pmc import PmcClient, PmcVersion, pmc_locations, pmcid_from
 from citefinder.ror import RorCandidate, RorClient
 from citefinder.signals import (
     BibCitation,
@@ -100,6 +101,8 @@ __all__ = [
     "OrcidClient",
     "OrcidVerdict",
     "PersonReport",
+    "PmcClient",
+    "PmcVersion",
     "Result",
     "RorCandidate",
     "RorClient",
@@ -131,6 +134,8 @@ __all__ = [
     "parse_marcxml",
     "parse_entries",
     "parse_wds",
+    "pmc_locations",
+    "pmcid_from",
     "read_records",
     "reconstruct_abstract",
     "render_bib",

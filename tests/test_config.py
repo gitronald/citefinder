@@ -522,6 +522,7 @@ def test_config_reports_the_people_and_organization_sources(
     assert rows["orcid.max_retries"] == ("default", "3")
     assert rows["wikidata.min_interval"] == ("default", "0.5")
     assert rows["worldbank.min_interval"] == ("default", "1.0")
+    assert rows["pmc.min_interval"] == ("default", "0.1")
     for source in ("orcid", "ror", "wikidata"):
         assert f"{source + ' cache:':<19} {tmp_path / 'c' / source}.jsonl" in out
 

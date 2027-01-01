@@ -1,8 +1,8 @@
 ---
 name: use-citefinder
-description: Look up DOIs, search Crossref or OpenAlex, resolve book chapters, look up books by ISBN, verify whole `.bib` files, build a `.bib` from DOIs, check ORCID iDs, find author profiles by name, match organizations to ROR or Wikidata, and look up World Bank reports with `citefinder` — a small client with a JSONL cache that survives sessions and remembers 404s. Use it whenever the user wants to verify a DOI, find a paper by author + title, check whether a citation is real, look up an arXiv DOI Crossref doesn't index, find a book's publisher or place from its ISBN, audit a `.bib` end-to-end, check that an ORCID iD is a person's, tell namesakes apart, tidy profile links, find an organization's ROR id, or check a World Bank report — even without the words "Crossref" or "DOI". Phrases like "is this paper real?", "look up this citation", "verify these papers", "audit refs.bib", "what's the DOI for X?", "where was this book published?", "is this ORCID hers?", or "what's the ROR id for X?" should trigger it.
+description: Look up DOIs, search Crossref or OpenAlex, resolve book chapters, look up books by ISBN, verify whole `.bib` files, build a `.bib` from DOIs, check ORCID iDs, find author profiles by name, match organizations to ROR or Wikidata, look up World Bank reports, and find PubMed Central full-text files with `citefinder` — a small client with a JSONL cache that remembers 404s. Use it whenever the user wants to verify a DOI, find a paper by author + title, check whether a citation is real, look up an arXiv DOI Crossref doesn't index, find a book's publisher or place from its ISBN, audit a `.bib` end-to-end, check that an ORCID iD is a person's, tell namesakes apart, tidy profile links, find an organization's ROR id, check a World Bank report, or get the PDF or XML for a PMCID — even without the words "Crossref" or "DOI". Phrases like "is this paper real?", "verify these papers", "what's the DOI for X?", "where was this book published?", "is this ORCID hers?", or "what's the ROR id for X?" should trigger it.
 metadata:
-  version: "1.7.0"
+  version: "1.8.0"
 ---
 
 # Use citefinder
@@ -27,6 +27,7 @@ metadata:
 - Checking a person record: whether an ORCID iD is well formed and belongs to the person named, which OpenAlex profile under a name is the one meant, and the canonical form of each profile link.
 - Resolving an organization name or an affiliation string to a ROR record or a Wikidata item, with its website and country.
 - Checking a World Bank report, working paper, or policy note against the bank's own catalog: its report number, series, type, date, authors, owning unit, and links, for documents Crossref and OpenAlex hold poorly or not at all.
+- Finding a copy of a biomedical paper a program may download: the XML, PDF, and plain text NCBI, which runs PubMed Central, offers for a PMCID (the `PMC` number that names a paper there).
 
 ## Install / availability check
 
@@ -55,7 +56,7 @@ To change this content, edit `citefinder/prompts/skills/use-citefinder/` in
 the citefinder repo and release; there is nothing to re-copy. `{cli} install --check`
 verifies the *stub*, which changes rarely.
 
-## Eight core operations
+## Nine core operations
 
 ### 1. Verify a single DOI
 
@@ -252,6 +253,21 @@ The World Bank's Documents & Reports catalog holds its reports, working papers, 
 - **No author means none recorded.** `authors` is empty for many institutional reports; the owning unit (`owner`) is printed beside it. Deciding on a corporate author is your call, not the catalog's.
 - Exits 1 when nothing matches, and with `--offline` when the request is not cached. Requests are anonymous, paced at one a second, and cached under `<cache_dir>/worldbank.jsonl`, an empty result included.
 
+### 9. Find a PubMed Central article's full-text files
+
+PubMed Central's web pages are for a person in a browser, and NCBI forbids systematic download from them: **never fetch a `pmc.ncbi.nlm.nih.gov` or `europepmc.org` page or PDF link from a program.** NCBI offers programs a separate public store, the PMC Cloud Service. `pmc` asks it which versions of an article it holds and prints the addresses of each one's PDF, XML, and plain text, which a program may fetch. citefinder itself fetches no full text.
+
+```bash
+{cli} pmc PMC12710897                                                  # by PMCID
+{cli} pmc "https://pmc.ncbi.nlm.nih.gov/articles/PMC12710897/" --json   # by link, as JSON
+```
+
+- **Most articles whose only open copy is a PubMed Central page are not in the store** (21 of 30 in a sample). Exit 1 with `not in the PMC Cloud Service` is a final answer for a program: give the user the article's page to open in a browser.
+- **Read the version.** `publishedVersion` is the article, `acceptedVersion` an author manuscript, and `submittedVersion` a preprint. The number after the dot (`PMC12710897.2`) does not mean better or newer. `RETRACTED` marks a version NCBI records as retracted; no mark does not prove that it stands.
+- **Read the license.** `tdm` marks a manuscript that may be mined and used within fair use, not redistributed freely. `none recorded` means that the store gives no license.
+- Exits 2 for a value with no PMCID in it; a bare number could be a PubMed id. To get from a DOI to its PMCID, see the recipe in `{cli} doc use-citefinder/openalex`. Answers are cached under `<cache_dir>/pmc.jsonl`, an absent article included; `--refresh` asks again.
+- NLM, the library NCBI belongs to, asks to be acknowledged as the source of the files.
+
 ## Key behaviors to know
 
 - **Cache path:** check for a project config before passing `--cache`. A repo that sets `cache_dir` under `[tool.citefinder]` in `pyproject.toml` (or in a `citefinder.toml`, for a repo with no `pyproject.toml`) already routes every command's cache there — lookups to `<cache_dir>/<source>.jsonl`, `verify` to `<cache_dir>/<bib-dir>[-<bib-stem>]/<source>/` — from any working directory inside it. `{cli} config` prints where a lookup will write and why (`flag`, `env`, `project`, `user`, or `default`). Without a config a lookup defaults to `~/.cache/citefinder/<source>.jsonl`, and `verify` and `build-bib` have no default; pass `--cache-dir` (or `--cache` for one file) only when there is no project config and you want results committed alongside an outline so collaborators don't re-query.
@@ -287,8 +303,9 @@ at the step that calls for it:
 
 - `{cli} doc use-citefinder/openalex` — the OpenAlex fallback for arXiv /
   preprint / thin-metadata DOIs, the Crossref ↔ OpenAlex field map, which
-  fields carry the family/given name split, abstracts, the OpenAlex API key
-  and config files, and picking `mailto`.
+  fields carry the family/given name split, abstracts, open copies of a work
+  (from the record, and from the PMC Cloud Service), the OpenAlex API key and
+  config files, and picking `mailto`.
 - `{cli} doc use-citefinder/given-names` — the offline given-name and
   diacritics check over a `verify` run's cache, with a runnable recipe, and
   the OpenAlex author-profile lookups (`{cli} author`,

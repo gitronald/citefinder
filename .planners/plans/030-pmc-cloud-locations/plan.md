@@ -1,11 +1,11 @@
 ---
 id: 30
 slug: pmc-cloud-locations
-status: active
+status: done
 branch: feature/030-pmc-cloud-locations
 created: 2027-01-01T13:26:33-08:00
-concluded:
-pr:
+concluded: 2027-01-01T13:48:10-08:00
+pr: https://github.com/gitronald/citefinder/pull/118
 ---
 
 # Find full-text files in the PMC Cloud Service
@@ -131,3 +131,30 @@ A module `citefinder/pmc.py`:
   - Base: `dev` at `5676b72`
   - Worktree: `.worktrees/030-pmc-cloud-locations`
   - PR: pending
+- **2027-01-01T13:37:30-08:00** — Built the lookup: `citefinder/pmc.py`, the `xml` kind on `OALocation`, the `pmc` cache source and config section, and the `citefinder pmc` command.
+  - Preprints, the first item to check (live, 31 preprint records from arXiv, bioRxiv, medRxiv, Research Square, and ChemRxiv, 2020 to 2026): the store has no flag for one. `is_manuscript` is false, so decision 3 would have called each of them published. The `citation` field always says `Preprint.`, and did not for 5 published articles with that word in the title.
+  - Change to decision 3: a record whose citation says `Preprint.` is `submittedVersion`. Decision 4's order then ends with submitted versions.
+  - Pace, the second item: the store's README names no rate limit either. The client keeps the package's default of 0.1 seconds.
+  - Decision 5: OpenAlex files `CC0` under `public-domain`, so the client writes it that way.
+  - Decision 6: `is_retracted` was true for 10 of 11 articles that OpenAlex marks as retracted, so it is useful but not complete.
+- **2027-01-01T13:37:36-08:00** — PR opened: https://github.com/gitronald/citefinder/pull/118
+- **2027-01-01T13:38:25-08:00** — Documented it: the README, the `use-citefinder` skill and its OpenAlex reference, the project notes, and the changelog.
+  - Correction to the entry above: 45 preprint records were checked, not 31. All 45 say `Preprint.` in the citation.
+  - Live run over `sample-dois.txt` with the built client: XML for 25 of 30 works in group A and 9 of 30 in group B, and a PDF for 24 and 3. Every count agrees with plan 029. Author manuscripts: 2 and 6.
+  - Requests to the store: 95 for the 60 lookups, 1 for an absent article and 2 for an article with one version.
+  - Where the store gives a license or a version, OpenAlex's PubMed Central entry agrees, apart from `tdm`, which OpenAlex leaves empty, and one manuscript that OpenAlex does not list beside the published version.
+  - The skill's description lost two example phrases, because it has a limit of 1024 characters.
+- **2027-01-01T13:38:50-08:00** — Checks at `acb7ffe`, level with `dev`: ruff check and format, pyrefly (0 errors), and 1228 tests pass. Coverage is 99% overall and 100% for `pmc.py`.
+- **2027-01-01T13:38:52-08:00** — Implemented: 4 commits ahead of `dev`.
+- **2027-01-01T13:48:11-08:00** — Review gate on PR #118 at medium level: one correctness reviewer and one simplification reviewer. No bugs found.
+  - Review follow-up: `citefinder drift` checks `pmc-metadata` rows, but its help and its message for an empty result named only Crossref and OpenAlex. Fixed, with the test of that message updated first and seen to fail.
+  - Conscious no-ops: the one-line XML namespace strip that `loc.py` also has as a private helper, since sharing it would tie two unrelated clients together; the `or ""` in the sort of `pmc_locations`, which the type checker needs because `OALocation.version` can be `None`; and the three version names written out twice in `pmc.py`.
+  - Checks after the fix: ruff check and format, pyrefly (0 errors), and 1228 tests pass at 99% coverage.
+
+## Retrospective
+
+- The lookup was built as planned, and the live run matched every count in plan 029. Measuring coverage in the plan before gave this one an exact target to check against.
+- Decision 3 changed. Listing preprints as something to check before settling the rule paid off: the store has no flag for one, and the rule as first written would have called all 45 checked preprints published.
+- The preprint rule depends on the word `Preprint.` in the store's `citation` text. If NCBI changes that wording, preprints will be called published again with no error.
+- NCBI's retraction flag missed 1 of the 11 retracted articles checked, so the docs say that no mark does not prove an article stands.
+- Adding a source touches text that lists the sources by name. The review's one fix was such a place, so search for the names of existing sources when adding the next one.

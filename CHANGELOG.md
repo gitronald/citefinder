@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `citefinder pmc` finds an article's full-text files in NCBI's PMC Cloud
+  Service, the public store PubMed Central offers programs, by PMCID or by
+  the article's link. It prints each version with its license, whether it is
+  the published article, an accepted manuscript, or a submitted preprint,
+  whether it is retracted, and the addresses of its PDF, XML, and plain text
+  (`--json` for the parsed versions and locations). Most articles whose only
+  open copy is a PubMed Central page are not in the store. Requests are
+  anonymous, paced by `PMC_MIN_INTERVAL` (`[pmc]` in the config), and cached
+  under `pmc.jsonl`, which `cache stats`, `merge`, and `compact` route like
+  the other sources.
+- `PmcClient`, `PmcVersion`, `pmcid_from` (the PMCID on an OpenAlex record),
+  and `pmc_locations` (the files as `OALocation` entries, to join to what
+  `oa_locations` returns) for the same in Python. No full text is fetched.
+- The `use-citefinder` skill covers finding full-text files
+
+### Changed
+
+- `OALocation.kind` can be `xml`. Only `pmc_locations` returns it;
+  `oa_locations` is unchanged.
+
 ## [0.17.1] - 2026-12-30
 
 ### Changed
