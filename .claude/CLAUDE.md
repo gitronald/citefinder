@@ -79,7 +79,8 @@ API then drops `authors`; it trims each page itself before caching.
 says where a file is and never fetches full text. `oa_locations` makes no
 request and does not call it; a caller joins the two lists. The store has no
 flag for a preprint, so `_article_version` reads `Preprint.` from the
-`citation`: change that rule with real records, not by feel.
+`citation`, and falls back to the preprint server's name or DOI with a warning:
+change that rule with real records, not by feel.
 
 ## Configuration
 

@@ -4,6 +4,7 @@ Records are synthetic, in the shape the store returned on 2027-01-01.
 """
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock
@@ -200,6 +201,69 @@ def test_a_preprint_is_told_from_its_citation(
 ) -> None:
     # The store gives a preprint `is_manuscript: false` and no flag of its own.
     assert pmc_version(record(citation=citation)).version == expected
+
+
+@pytest.mark.parametrize(
+    ("citation", "doi"),
+    [
+        # By the server's name alone: the store gives arXiv records no DOI.
+        ("ArXiv. 2026 Dec 17:arXiv:2612.1v1. [Version 1]", None),
+        ("bioRxiv. 2026 Sep 29:2026.09.28.1. [Version 1]", None),
+        ("ChemRxiv. 2020 Dec 16:10.26434/chemrxiv.1.v1. [Version 1]", None),
+        ("medRxiv. 2026 Dec 3:2026.12.01.1. [Version 1]", None),
+        ("Res Sq. 2026 Dec 17:rs.3.rs-1. [Version 1]", None),
+        # By the DOI alone.
+        (None, "10.48550/arXiv.2612.00001"),
+        (None, "10.1101/2020.11.27.20239616"),
+        (None, "10.64898/2026.09.28.754664"),
+        (None, "10.26434/chemrxiv.14442785"),
+        (None, "10.21203/rs.3.rs-132821/v1"),
+    ],
+)
+def test_a_preprint_whose_citation_lost_the_word_is_told_by_its_server(
+    caplog: pytest.LogCaptureFixture, citation: str | None, doi: str | None
+) -> None:
+    version = pmc_version(record(citation=citation, doi=doi))
+    assert version.version == "submittedVersion"
+    assert f"{PMCID}.1" in caplog.text and "Preprint." in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("make", "citation", "doi", "expected"),
+    [
+        # Cold Spring Harbor's journals share bioRxiv's older DOI prefix.
+        (
+            record,
+            "Genome Res. 2026 Dec;36(12):2431-47. doi: 10.1101/gr.281473.125",
+            "10.1101/gr.281473.125",
+            "publishedVersion",
+        ),
+        (record, "Learn Mem. 2026 Oct;33(10):1.", "10.1101/lm.1", "publishedVersion"),
+        # A manuscript of a journal article can carry the DOI of its preprint.
+        (
+            manuscript,
+            "Harv J Things. Author manuscript; Available in PMC 2026 Sep 27.",
+            "10.1101/2020.11.27.20239616",
+            "acceptedVersion",
+        ),
+        # The word is there, so nothing is amiss.
+        (
+            record,
+            "medRxiv. 2026 Dec 3:2026.12.01.1. Preprint. [Version 1]",
+            "10.64898/2026.12.01.1",
+            "submittedVersion",
+        ),
+    ],
+)
+def test_the_server_check_leaves_other_records_alone(
+    caplog: pytest.LogCaptureFixture,
+    make: Callable[..., PmcMetadata],
+    citation: str,
+    doi: str,
+    expected: str,
+) -> None:
+    assert pmc_version(make(citation=citation, doi=doi)).version == expected
+    assert not caplog.records
 
 
 @pytest.mark.parametrize(

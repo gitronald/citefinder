@@ -24,6 +24,7 @@ https://pmc-oa-opendata.s3.amazonaws.com/README.txt.
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -46,6 +47,8 @@ from citefinder._base import (
 from citefinder.cache import JsonlCache, LayeredCache
 from citefinder.models import OpenAlexWork, PmcMetadata
 from citefinder.openalex import _VERSION_RANK, OALocation
+
+log = logging.getLogger("citefinder")
 
 PMC_STORE = "https://pmc-oa-opendata.s3.amazonaws.com"
 
@@ -83,6 +86,20 @@ _PMCID_RES = (
 
 # `medRxiv. 2026 Dec 3:2026.12.01.26369402. Preprint. [Version 1] doi: ...`
 _PREPRINT_RE = re.compile(r"(?:^|\.\s)Preprint\.(?:\s|$)")
+
+# The preprint servers in the store, by the name that opens the citation and by
+# DOI. arXiv's records carry no DOI. Cold Spring Harbor's journals share the
+# `10.1101` prefix (`10.1101/gr.281473.125`), so the date is matched too. SSRN
+# is left out: the store lacks its preprints, and a journal manuscript can
+# carry an SSRN DOI.
+_PREPRINT_SERVER_RE = re.compile(
+    r"(?:arXiv|bioRxiv|chemRxiv|medRxiv|Res Sq)\.", re.IGNORECASE
+)
+_PREPRINT_DOI_RE = re.compile(
+    r"10\.(?:48550/arxiv\.|21203/rs\.|26434/chemrxiv"
+    r"|(?:1101|64898)/[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9])",
+    re.IGNORECASE,
+)
 
 _VERSION_PREFIX_RE = re.compile(r"PMC[0-9]+\.([0-9]+)/")
 
@@ -140,13 +157,26 @@ def _article_version(
     """Which version of the article a store record holds.
 
     `is_manuscript` marks an accepted author manuscript. The store has no flag
-    for a preprint: it says so only in the `citation`, so that is read.
-    Anything else is the published article.
+    for a preprint: its `citation` says `Preprint.`, so that is read. Should
+    NCBI drop the word, a preprint server's name or DOI still tells one, and a
+    warning says that the wording changed. Anything else is the published
+    article.
     """
-    if _PREPRINT_RE.search(record.get("citation") or ""):
+    citation = record.get("citation") or ""
+    if _PREPRINT_RE.search(citation):
         return "submittedVersion"
     if record.get("is_manuscript") is True:
         return "acceptedVersion"
+    if _PREPRINT_SERVER_RE.match(citation) or _PREPRINT_DOI_RE.match(
+        record.get("doi") or ""
+    ):
+        log.warning(
+            "%s.%s is from a preprint server, but its citation does not say "
+            "`Preprint.`: NCBI's wording may have changed",
+            record["pmcid"],
+            record["version"],
+        )
+        return "submittedVersion"
     return "publishedVersion"
 
 
