@@ -1,8 +1,8 @@
 ---
 id: 30
 slug: pmc-cloud-locations
-status: draft
-branch:
+status: active
+branch: feature/030-pmc-cloud-locations
 created: 2027-01-01T13:26:33-08:00
 concluded:
 pr:
@@ -123,3 +123,11 @@ A module `citefinder/pmc.py`:
 - The live run agrees with plan 029: XML for 25 and 9 works in its two groups,
   and a PDF for 24 and 3, or the Log explains a difference.
 - Lint, type check, and tests pass.
+
+## Log
+
+- **2027-01-01T13:32:38-08:00** — Activated.
+  - Branch: `feature/030-pmc-cloud-locations`
+  - Base: `dev` at `5676b72`
+  - Worktree: `.worktrees/030-pmc-cloud-locations`
+  - PR: pending
