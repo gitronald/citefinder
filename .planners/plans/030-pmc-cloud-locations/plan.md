@@ -5,7 +5,7 @@ status: active
 branch: feature/030-pmc-cloud-locations
 created: 2027-01-01T13:26:33-08:00
 concluded:
-pr:
+pr: https://github.com/gitronald/citefinder/pull/118
 ---
 
 # Find full-text files in the PMC Cloud Service
@@ -137,3 +137,4 @@ A module `citefinder/pmc.py`:
   - Pace, the second item: the store's README names no rate limit either. The client keeps the package's default of 0.1 seconds.
   - Decision 5: OpenAlex files `CC0` under `public-domain`, so the client writes it that way.
   - Decision 6: `is_retracted` was true for 10 of 11 articles that OpenAlex marks as retracted, so it is useful but not complete.
+- **2027-01-01T13:37:36-08:00** — PR opened: https://github.com/gitronald/citefinder/pull/118
