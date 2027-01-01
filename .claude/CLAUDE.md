@@ -27,13 +27,14 @@ citefinder/
 ├── ror.py              # RorClient (affiliation matcher)
 ├── wikidata.py         # WikidataClient
 ├── worldbank.py        # WorldBankClient (Documents & Reports catalog), parse_wds
+├── pmc.py              # PmcClient (NCBI's PMC Cloud Service), pmcid_from, pmc_locations
 ├── host.py             # pkgskills Host declaration
 ├── prompts/
 │   ├── __init__.py     # package-data marker
 │   └── skills/use-citefinder/
 │       ├── SKILL.md    # canonical `use-citefinder` skill body
 │       └── references/ # docs loaded with `citefinder doc use-citefinder/<name>`
-└── cli.py              # Typer CLI: doi, isbn, search, author, authors-from-cache (--same-names), author-fragments, orcid, person, ror, wikidata, worldbank, ratelimit, bib-to-table, table-to-bib, verify (--books), build-bib (--strict), drift, config, crossref (doi, search, chapter) and cache (stats, merge, compact) subcommands; skill, doc, install, uninstall mounted from pkgskills
+└── cli.py              # Typer CLI: doi, isbn, search, author, authors-from-cache (--same-names), author-fragments, orcid, person, ror, wikidata, worldbank, pmc, ratelimit, bib-to-table, table-to-bib, verify (--books), build-bib (--strict), drift, config, crossref (doi, search, chapter) and cache (stats, merge, compact) subcommands; skill, doc, install, uninstall mounted from pkgskills
 ```
 
 `.claude/skills/use-citefinder/SKILL.md` is a generated stub: edit the skill
@@ -72,6 +73,13 @@ in `config.py`).
 follows the same rule: a title search returns candidates, and only a guid or
 a curated link identifies a document. It sends no `fl` field list, since the
 API then drops `authors`; it trims each page itself before caching.
+
+`pmc.py` (plan
+[`030-pmc-cloud-locations`](../.planners/plans/030-pmc-cloud-locations/plan.md))
+says where a file is and never fetches full text. `oa_locations` makes no
+request and does not call it; a caller joins the two lists. The store has no
+flag for a preprint, so `_article_version` reads `Preprint.` from the
+`citation`: change that rule with real records, not by feel.
 
 ## Configuration
 

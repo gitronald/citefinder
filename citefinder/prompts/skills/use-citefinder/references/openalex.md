@@ -55,6 +55,20 @@ for loc in oa_locations(work):  # best first, then PDFs, then landing pages
     print(loc.kind, loc.version, loc.license, loc.source, loc.url)
 ```
 
+A link there to PubMed Central's or Europe PMC's website is for a person in a browser, not for a program. For the files NCBI offers programs, take the PMCID (the `PMC` number that names a paper in PubMed Central) from the same record and ask the PMC Cloud Service. The entries have the same shape, with a `kind` of `pdf` or `xml`, so the two lists can be joined:
+
+```python
+from citefinder import PmcClient, pmc_locations, pmcid_from
+
+pmc = PmcClient(cache_path="~/.cache/citefinder/pmc.jsonl")
+pmcid = pmcid_from(work)  # from `ids.pmcid`; None when the record has none
+versions = pmc.versions(pmcid) if pmcid else []
+for loc in pmc_locations(versions):  # published first, PDF before XML
+    print(loc.kind, loc.version, loc.license, loc.url)
+```
+
+An empty list means that the store lacks the article, which is so for most works whose only open copy is a PubMed Central page. `versions[i].retracted` is set for one NCBI marks as retracted, and `versions[i].text_url` has the plain text. NLM asks to be acknowledged as the source of the files.
+
 ## OpenAlex API key (optional, for higher rate limits)
 
 `OpenAlexClient` reads the API key in this order: explicit `api_key=...` arg → `OPENALEX_API_KEY` env var → (CLI only) project-local `.env` → (CLI only) `~/.config/citefinder/config.toml`. The key is sent as `Authorization: Bearer ...`, never in the URL or cache key.

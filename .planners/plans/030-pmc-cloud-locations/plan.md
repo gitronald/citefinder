@@ -138,3 +138,9 @@ A module `citefinder/pmc.py`:
   - Decision 5: OpenAlex files `CC0` under `public-domain`, so the client writes it that way.
   - Decision 6: `is_retracted` was true for 10 of 11 articles that OpenAlex marks as retracted, so it is useful but not complete.
 - **2027-01-01T13:37:36-08:00** — PR opened: https://github.com/gitronald/citefinder/pull/118
+- **2027-01-01T13:38:25-08:00** — Documented it: the README, the `use-citefinder` skill and its OpenAlex reference, the project notes, and the changelog.
+  - Correction to the entry above: 45 preprint records were checked, not 31. All 45 say `Preprint.` in the citation.
+  - Live run over `sample-dois.txt` with the built client: XML for 25 of 30 works in group A and 9 of 30 in group B, and a PDF for 24 and 3. Every count agrees with plan 029. Author manuscripts: 2 and 6.
+  - Requests to the store: 95 for the 60 lookups, 1 for an absent article and 2 for an article with one version.
+  - Where the store gives a license or a version, OpenAlex's PubMed Central entry agrees, apart from `tdm`, which OpenAlex leaves empty, and one manuscript that OpenAlex does not list beside the published version.
+  - The skill's description lost two example phrases, because it has a limit of 1024 characters.

@@ -29,6 +29,12 @@ no DOI, it searches the bank's own
 [Documents & Reports](https://documents.worldbank.org) catalog by title
 words, report number, or a `documents.worldbank.org/curated/...` link.
 
+For biomedical papers, it finds the full-text files NCBI, the US center that
+runs PubMed Central, offers programs in its
+[PMC Cloud Service](https://pmc.ncbi.nlm.nih.gov/tools/pmcaws/): the addresses
+of an article's XML, PDF, and plain text, by its PMCID (the `PMC` number that
+names a paper there).
+
 ## Configuration
 
 OpenAlex works without authentication, but a free API key gives you higher
@@ -93,6 +99,10 @@ min_interval = 0.5
 [worldbank]                     # World Bank documents catalog; no contact sent
 max_retries = 3
 min_interval = 1.0
+
+[pmc]                           # NCBI's PMC Cloud Service; no contact sent
+max_retries = 3
+min_interval = 0.1
 ```
 
 In `pyproject.toml` the same keys sit under `[tool.citefinder]`,
@@ -103,7 +113,7 @@ Precedence, highest first:
 | Source | Names |
 |---|---|
 | CLI flag | `--cache`, `--out`, `--cache-dir`, `--api-key`, `--mailto`, `--max-retries`, `--min-interval` |
-| Shell environment, then a project-local `.env` (cwd or any parent) | `CITEFINDER_CACHE_DIR`, `OPENALEX_API_KEY`, `OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `OPENLIBRARY_MAILTO`, `ROR_CLIENT_ID`, and `<SOURCE>_MAX_RETRIES` / `<SOURCE>_MIN_INTERVAL` for `OPENALEX`, `CROSSREF`, `OPENLIBRARY`, `LOC`, `ORCID`, `ROR`, `WIKIDATA`, and `WORLDBANK` |
+| Shell environment, then a project-local `.env` (cwd or any parent) | `CITEFINDER_CACHE_DIR`, `OPENALEX_API_KEY`, `OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `OPENLIBRARY_MAILTO`, `ROR_CLIENT_ID`, and `<SOURCE>_MAX_RETRIES` / `<SOURCE>_MIN_INTERVAL` for `OPENALEX`, `CROSSREF`, `OPENLIBRARY`, `LOC`, `ORCID`, `ROR`, `WIKIDATA`, `WORLDBANK`, and `PMC` |
 | Project config | `[tool.citefinder]` in `pyproject.toml`, or `citefinder.toml` |
 | User config | `~/.config/citefinder/config.toml` |
 | Built-in default | `~/.cache/citefinder/` for lookups, none for `verify` and `build-bib` (they stop and ask for a cache directory), 3 retries, and each source's own pacing (see [Rate limits and retries](#rate-limits-and-retries)) |
@@ -171,10 +181,13 @@ uv sync
 ```python
 from citefinder import (
     OpenAlexClient,
+    PmcClient,
     datacite_registrar,
     is_arxiv_doi,
     oa_locations,
     openalex_to_author,
+    pmc_locations,
+    pmcid_from,
     reconstruct_abstract,
 )
 
@@ -204,6 +217,14 @@ abstract = reconstruct_abstract(work) if work else None
 for location in oa_locations(work) if work else []:
     print(location.kind, location.version, location.url)
 
+# The files NCBI offers programs for a PubMed Central article, in the same
+# shape. `pmcid_from` reads the record; `versions` makes the requests.
+pmcid = pmcid_from(work) if work else None
+if pmcid is not None:
+    pmc = PmcClient(cache_path="~/.cache/citefinder/pmc.jsonl")
+    for location in pmc_locations(pmc.versions(pmcid)):  # "pdf" or "xml"
+        print(location.kind, location.version, location.license, location.url)
+
 # Helpers for routing logic: DataCite DOIs are never in Crossref
 assert is_arxiv_doi("10.48550/arXiv.2410.21554")
 assert datacite_registrar("10.5281/zenodo.123") == "Zenodo"
@@ -216,6 +237,28 @@ profile = openalex_to_author(record)
 if profile is not None:
     print(profile.display_name, profile.display_name_alternatives, profile.orcid)
 ```
+
+`oa_locations` often lists a page on PubMed Central's website. That link is for
+a person in a browser: NCBI forbids systematic download from the site.
+`PmcClient` asks the PMC Cloud Service, its public store for programs, which
+versions of the article it holds: one request for the list and a small one per
+version, both cached, with no key and no contact sent. An empty list means that
+the store lacks the article, as it does most whose only open copy is a PubMed
+Central page. In a sample of 30 of those, 9 had XML and 3 had a PDF; the rest
+are free to read there and not offered to programs. An article can be added
+later, so `versions(pmcid, refresh=True)` asks again.
+
+Each `PmcVersion` carries the store's version `number` (a higher one is not
+better or newer), the `version` in OpenAlex's words (an author manuscript is
+`acceptedVersion`, a preprint `submittedVersion`, and anything else
+`publishedVersion`), the license, whether NCBI marks it `retracted`, and the
+addresses, with plain text on `text_url` only. `pmc_locations` sorts published
+before accepted before submitted, and PDF before XML within each. It includes
+retracted versions, so check the flag. Licenses are written as OpenAlex writes
+them, with one addition: `tdm` marks a manuscript that may be mined and used
+within fair use, not redistributed freely. citefinder fetches no full text. If
+you use the files, NLM, the library NCBI belongs to, asks to be acknowledged as
+their source.
 
 A work record embeds only an author's ID, profile name, and ORCID. The profile
 adds what settles a name question the work cannot: the spelling the author's
@@ -561,6 +604,10 @@ uv run citefinder worldbank --guid "https://documents.worldbank.org/curated/en/5
 uv run citefinder worldbank --report WPS9852                    # ...by report number
 uv run citefinder worldbank "Lesotho poverty assessment" --rows 5 --json   # ...candidates by title words
 
+# Full-text files
+uv run citefinder pmc PMC12710897                               # XML, PDF, and plain text in NCBI's store
+uv run citefinder pmc "https://pmc.ncbi.nlm.nih.gov/articles/PMC12710897/" --json   # ...from a link, as JSON
+
 # Crossref
 uv run citefinder crossref doi 10.1126/science.aap9559 --mailto you@example.com
 uv run citefinder crossref search "Wolfowicz hate speech meta-analysis" --rows 3
@@ -636,6 +683,8 @@ With `--books`, a book entry that has an `isbn` and no `doi` is checked against 
 
 `worldbank` prints each document's title, report number, type, date, series, volume (when there are several), authors (`none recorded` when the catalog has none), owning unit, DOIs, guid, and links; `--json` prints the `query`, the catalog's `total`, and the parsed `documents`. `--guid` takes a guid or a curated link and cannot be combined with TERMS, `--report`, or `--rows`. It exits 1 when nothing matches, and with `--offline` (answer from the cache only) when the request is not cached; `--refresh` asks again. It caches under `<cache_dir>/worldbank.jsonl`.
 
+`pmc` takes a PMCID, or the article's link at PubMed Central or Europe PMC, and prints each version NCBI's PMC Cloud Service holds: published, accepted, or submitted, whether it is retracted, its title, citation, and license, and the addresses of its PDF, XML, and plain text. `--json` prints the `pmcid`, the `versions`, and the PDF and XML `locations`, best first. It exits 1 when the store lacks the article and 2 when the argument holds no PMCID (a bare number could be a PubMed id); `--refresh` asks again. It caches under `<cache_dir>/pmc.jsonl`.
+
 `bib-to-table` and `table-to-bib` are inverses: the first turns a `.bib` into a wide table (terminal view by default, `--csv` for piping), the second reads such a CSV back into a `.bib`. Useful for spreadsheet-style review or bulk edits before regenerating the file. The round-trip is lossless on data; within-entry field order and source-file formatting are not preserved. Input that cannot round-trip — a bib field named `key` or `entry_type`, a cell with unbalanced braces — is refused with an error and exit 1 rather than written out with data silently lost.
 
 `build-bib` writes the `.bib` and, under the cache root in the directory `verify` uses for that bib, a `provenance.jsonl` with one line per entry: every field, where it came from, and whether it was copied, normalized, inferred, or overridden. It ends by listing each inferred field with its reason. A fix goes in `overrides.toml` in that directory, keyed by DOI with a `field`, a `value`, and a `reason`, and the field is labeled `override` on the next build. The build reads only cached lookups: a DOI that was never looked up is an error naming the command to run.
@@ -645,7 +694,8 @@ With `--books`, a book entry that has an `isbn` and no `doi` is checked against 
 - `--cache PATH` — JSONL cache path. Defaults to `<cache_dir>/<source>.jsonl`
   for the source the command asks: `openalex.jsonl` for the top-level
   lookups and `person`, `crossref.jsonl` for the `crossref` subcommands, and
-  `orcid.jsonl`, `ror.jsonl`, `wikidata.jsonl`, and `worldbank.jsonl` for those commands, with
+  `orcid.jsonl`, `ror.jsonl`, `wikidata.jsonl`, `worldbank.jsonl`, and
+  `pmc.jsonl` for those commands, with
   `cache_dir` falling back to `~/.cache/citefinder/`. Separate files so
   sources don't mix. Overrides `--cache-dir`.
 - `--cache-dir DIR` — Directory the cache path derives from; for `verify`,
@@ -679,7 +729,7 @@ With `--books`, a book entry that has an `isbn` and no `doi` is checked against 
   `0` disables. Default `3`. Also `OPENALEX_MAX_RETRIES` /
   `CROSSREF_MAX_RETRIES` in the env or `max_retries` in `config.toml`.
 - `--min-interval SECONDS` — Minimum gap between consecutive requests.
-  Default `0.1` for OpenAlex; for Crossref `1.0`, or `0.34` with a `mailto`
+  Default `0.1` for OpenAlex and the PMC Cloud Service; for Crossref `1.0`, or `0.34` with a `mailto`
   set; `1.0` for Open Library and the Library of Congress; `0.25` for ORCID;
   `6.0` for ROR, or `0.2` with a client id; `0.5` for Wikidata; `1.0` for the
   World Bank catalog. Also
