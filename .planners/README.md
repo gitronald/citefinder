@@ -2,7 +2,7 @@
 
 | # | Plan | Status | Concluded | PR |
 |---|---|---|---|---|
-| 030 | [Find full-text files in the PMC Cloud Service](plans/030-pmc-cloud-locations/plan.md) · [branch](https://github.com/gitronald/citefinder/blob/feature/030-pmc-cloud-locations/.planners/plans/030-pmc-cloud-locations/plan.md) | active | — | [#118](https://github.com/gitronald/citefinder/pull/118) |
+| 030 | [Find full-text files in the PMC Cloud Service](plans/030-pmc-cloud-locations/plan.md) · [branch](https://github.com/gitronald/citefinder/blob/feature/030-pmc-cloud-locations/.planners/plans/030-pmc-cloud-locations/plan.md) | implemented | — | [#118](https://github.com/gitronald/citefinder/pull/118) |
 | 026 | [Rethink where citefinder stores caches, reports, and build files](plans/026-data-storage-layout/plan.md) | draft | — | — |
 | 029 | [Look into a Europe PMC route to full text](plans/029-europe-pmc-full-text/plan.md) | done | 2027-01-01 13:28 PT | [#117](https://github.com/gitronald/citefinder/pull/117) |
 | 028 | [World Bank documents catalog client](plans/028-world-bank-documents/plan.md) | done | 2026-12-15 16:07 PT | [#110](https://github.com/gitronald/citefinder/pull/110) |

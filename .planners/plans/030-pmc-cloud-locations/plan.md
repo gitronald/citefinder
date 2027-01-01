@@ -1,7 +1,7 @@
 ---
 id: 30
 slug: pmc-cloud-locations
-status: active
+status: implemented
 branch: feature/030-pmc-cloud-locations
 created: 2027-01-01T13:26:33-08:00
 concluded:
@@ -145,3 +145,4 @@ A module `citefinder/pmc.py`:
   - Where the store gives a license or a version, OpenAlex's PubMed Central entry agrees, apart from `tdm`, which OpenAlex leaves empty, and one manuscript that OpenAlex does not list beside the published version.
   - The skill's description lost two example phrases, because it has a limit of 1024 characters.
 - **2027-01-01T13:38:50-08:00** — Checks at `acb7ffe`, level with `dev`: ruff check and format, pyrefly (0 errors), and 1228 tests pass. Coverage is 99% overall and 100% for `pmc.py`.
+- **2027-01-01T13:38:52-08:00** — Implemented: 4 commits ahead of `dev`.
