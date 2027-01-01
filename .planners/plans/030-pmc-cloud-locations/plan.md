@@ -144,3 +144,4 @@ A module `citefinder/pmc.py`:
   - Requests to the store: 95 for the 60 lookups, 1 for an absent article and 2 for an article with one version.
   - Where the store gives a license or a version, OpenAlex's PubMed Central entry agrees, apart from `tdm`, which OpenAlex leaves empty, and one manuscript that OpenAlex does not list beside the published version.
   - The skill's description lost two example phrases, because it has a limit of 1024 characters.
+- **2027-01-01T13:38:50-08:00** — Checks at `acb7ffe`, level with `dev`: ruff check and format, pyrefly (0 errors), and 1228 tests pass. Coverage is 99% overall and 100% for `pmc.py`.
