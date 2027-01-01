@@ -1,10 +1,10 @@
 ---
 id: 29
 slug: europe-pmc-full-text
-status: implemented
+status: done
 branch: feature/029-europe-pmc-full-text
 created: 2027-01-01T13:02:56-08:00
-concluded:
+concluded: 2027-01-01T13:28:15-08:00
 pr: https://github.com/gitronald/citefinder/pull/117
 ---
 
@@ -153,3 +153,17 @@ sample, and a recommendation the owner can accept or reject.
   - Correction to "2, its failure status": the work that answered 500 and then 200 did so within a minute, not minutes later.
   - Conscious no-op: a count of 5 open-access works with XML was questioned because only 4 saved responses were found. The fifth is the first probe, PMC1790863, saved under another name.
   - Follow-up: plan 030, `pmc-cloud-locations`, builds the recommended lookup.
+
+## Retrospective
+
+- The answer was not the one the plan's sketch assumed. The comparison with NCBI
+  in question 5, written as a side check, decided the recommendation.
+- Sampling works whose best open copy is an archive page was the useful choice.
+  The general sample alone gives 80% coverage and would have argued for a client
+  that helps 10% of the works in question.
+- Repeating a failed request beside one known to work showed that Europe PMC's
+  500 means two things. One pass would have recorded an open-access work as not
+  served.
+- Europe PMC's own documentation could not be read by a program, so its terms
+  rest on forum posts and search extracts. A person should open those pages
+  first if that service is considered again.
