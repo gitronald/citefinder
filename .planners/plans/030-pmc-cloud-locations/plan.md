@@ -131,3 +131,9 @@ A module `citefinder/pmc.py`:
   - Base: `dev` at `5676b72`
   - Worktree: `.worktrees/030-pmc-cloud-locations`
   - PR: pending
+- **2027-01-01T13:37:30-08:00** — Built the lookup: `citefinder/pmc.py`, the `xml` kind on `OALocation`, the `pmc` cache source and config section, and the `citefinder pmc` command.
+  - Preprints, the first item to check (live, 31 preprint records from arXiv, bioRxiv, medRxiv, Research Square, and ChemRxiv, 2020 to 2026): the store has no flag for one. `is_manuscript` is false, so decision 3 would have called each of them published. The `citation` field always says `Preprint.`, and did not for 5 published articles with that word in the title.
+  - Change to decision 3: a record whose citation says `Preprint.` is `submittedVersion`. Decision 4's order then ends with submitted versions.
+  - Pace, the second item: the store's README names no rate limit either. The client keeps the package's default of 0.1 seconds.
+  - Decision 5: OpenAlex files `CC0` under `public-domain`, so the client writes it that way.
+  - Decision 6: `is_retracted` was true for 10 of 11 articles that OpenAlex marks as retracted, so it is useful but not complete.

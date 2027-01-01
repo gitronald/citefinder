@@ -56,6 +56,8 @@ ENV_KEYS: dict[str, tuple[str | None, str]] = {
     "WIKIDATA_MIN_INTERVAL": ("wikidata", "min_interval"),
     "WORLDBANK_MAX_RETRIES": ("worldbank", "max_retries"),
     "WORLDBANK_MIN_INTERVAL": ("worldbank", "min_interval"),
+    "PMC_MAX_RETRIES": ("pmc", "max_retries"),
+    "PMC_MIN_INTERVAL": ("pmc", "min_interval"),
 }
 
 # Keys that identify an account: never read from a committed project config,

@@ -166,6 +166,7 @@ SOURCE_HOSTS: dict[str, str] = {
     "api.ror.org": "ror",
     "www.wikidata.org": "wikidata",
     "search.worldbank.org": "worldbank",
+    "pmc-oa-opendata.s3.amazonaws.com": "pmc",
 }
 """Request host -> the source that answered it."""
 

@@ -1,4 +1,4 @@
-"""Typed shapes for the raw Crossref and OpenAlex records the package handles.
+"""Typed shapes for the raw source records the package handles.
 
 These are `TypedDict`s, not parsers: a record stays a plain dict. The model is
 deliberately incomplete:
@@ -23,7 +23,15 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable
 from functools import cache
-from typing import Any, Literal, TypedDict, get_args, get_type_hints, is_typeddict
+from typing import (
+    Any,
+    Literal,
+    Required,
+    TypedDict,
+    get_args,
+    get_type_hints,
+    is_typeddict,
+)
 from urllib.parse import urlsplit
 
 __all__ = [
@@ -62,6 +70,7 @@ __all__ = [
     "OpenLibrarySearchPage",
     "MarcField",
     "MarcRecord",
+    "PmcMetadata",
     "cache_drift",
     "undeclared_keys",
 ]
@@ -614,6 +623,33 @@ class MarcRecord(TypedDict, total=False):
     fields: list[MarcField]
 
 
+# --- PMC Cloud Service ------------------------------------------------------
+
+
+class PmcMetadata(TypedDict, total=False):
+    """One article version's metadata, as `PmcClient` caches it.
+
+    The store's `media_urls` is dropped before caching. Addresses are
+    `s3://` links with an `md5` parameter.
+    """
+
+    pmcid: Required[str]  # `PMC12710897`
+    version: Required[int]
+    pmid: int | None
+    doi: str | None
+    mid: str | None  # the manuscript id, such as `NIHMS...`
+    title: str | None
+    citation: str | None  # names a preprint as one; no flag does
+    is_pmc_openaccess: bool
+    is_manuscript: bool
+    is_historical_ocr: bool
+    is_retracted: bool
+    license_code: str | None  # `CC BY-NC`, `CC0`, or `TDM`
+    xml_url: str
+    pdf_url: str  # absent when the license does not allow it
+    text_url: str
+
+
 # --- Drift check ------------------------------------------------------------
 
 
@@ -703,6 +739,8 @@ def _model_for(row: CacheRow) -> tuple[str, type, Any] | None:
             return "openalex-search", OpenAlexSearchPage, value
         if path.startswith("/works/"):
             return "openalex-work", OpenAlexWork, value
+    elif host == "pmc-oa-opendata.s3.amazonaws.com" and path.startswith("/metadata/"):
+        return "pmc-metadata", PmcMetadata, value
     return None
 
 
@@ -711,8 +749,8 @@ def cache_drift(rows: Iterable[CacheRow]) -> dict[str, tuple[int, Counter[str]]]
 
     Returns `{kind: (records_checked, Counter(path -> records carrying it))}`
     for the kinds seen (`crossref-work`, `crossref-search`, `openalex-work`,
-    `openalex-search`, `openalex-author`, `openalex-author-search`). Cached 404s
-    and unmodelled endpoints are skipped.
+    `openalex-search`, `openalex-author`, `openalex-author-search`,
+    `pmc-metadata`). Cached 404s and unmodelled endpoints are skipped.
     """
     seen: dict[str, tuple[int, Counter[str]]] = {}
     for row in rows:

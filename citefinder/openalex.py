@@ -151,10 +151,14 @@ _VERSION_RANK = {"publishedVersion": 0, "acceptedVersion": 1, "submittedVersion"
 
 @dataclass(frozen=True)
 class OALocation:
-    """One place an open copy of a work may be, from its OpenAlex record."""
+    """One place an open copy of a work may be.
+
+    `oa_locations` reads these from an OpenAlex record. `pmc.pmc_locations`
+    makes them from the PMC Cloud Service, and only it returns an `xml` kind.
+    """
 
     url: str
-    kind: Literal["pdf", "landing"]
+    kind: Literal["pdf", "landing", "xml"]
     version: str | None  # "publishedVersion" | "acceptedVersion" | "submittedVersion"
     license: str | None
     source: str | None  # the host or repository's display name
@@ -199,6 +203,9 @@ def oa_locations(work: OpenAlexWork) -> list[OALocation]:
     before submitted. `oa_url` is added last when no location carries it.
     Duplicate URLs are dropped, and a record with none of the fields gives an
     empty list.
+
+    A `landing` or `pdf` link to PubMed Central's own website is for a person
+    in a browser; `pmc.PmcClient` finds the files NCBI offers programs.
     """
     found = _location_entries(work.get("best_oa_location") or {})
     rest = [
