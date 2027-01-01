@@ -148,3 +148,8 @@ sample, and a recommendation the owner can accept or reject.
   - Why not Europe PMC: it covered less of the sample, offers programs no PDF, reports a missing work and an outage the same way, and its terms could not be read by a program.
 - **2027-01-01T13:14:05-08:00** — PR opened: https://github.com/gitronald/citefinder/pull/117
 - **2027-01-01T13:14:11-08:00** — Implemented: 2 commits ahead of `dev`.
+- **2027-01-01T13:28:15-08:00** — Closing review: the report's counts were recomputed from the saved responses, and the checks passed (ruff, pyrefly, 1170 tests). Two statements in the report are corrected here. Neither changes a count or the recommendation.
+  - Correction to "2, full text": the PDF link on Europe PMC's website is the only PDF link to Europe PMC's own copy, not the only one in a record. Some records also link to a publisher's PDF, as the answer to question 6 says.
+  - Correction to "2, its failure status": the work that answered 500 and then 200 did so within a minute, not minutes later.
+  - Conscious no-op: a count of 5 open-access works with XML was questioned because only 4 saved responses were found. The fifth is the first probe, PMC1790863, saved under another name.
+  - Follow-up: plan 030, `pmc-cloud-locations`, builds the recommended lookup.
