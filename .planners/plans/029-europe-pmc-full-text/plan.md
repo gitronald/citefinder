@@ -5,7 +5,7 @@ status: active
 branch: feature/029-europe-pmc-full-text
 created: 2027-01-01T13:02:56-08:00
 concluded:
-pr:
+pr: https://github.com/gitronald/citefinder/pull/117
 ---
 
 # Look into a Europe PMC route to full text
@@ -146,3 +146,4 @@ sample, and a recommendation the owner can accept or reject.
   - What it cannot add: the other 7 in 10 are free to read in a browser and not offered to programs by either archive. No client changes that.
   - For its plan to settle: a third `kind` for XML; how to mark the `TDM` license; which version to prefer when a work has both a manuscript and a published one; and whether `oa_locations` should say that archive website links are for a person, not a program.
   - Why not Europe PMC: it covered less of the sample, offers programs no PDF, reports a missing work and an outage the same way, and its terms could not be read by a program.
+- **2027-01-01T13:14:05-08:00** — PR opened: https://github.com/gitronald/citefinder/pull/117
